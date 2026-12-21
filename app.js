@@ -37,7 +37,8 @@ function loadSettings() {
   try { s = JSON.parse(localStorage.getItem('gpe-settings') || '{}'); } catch (e) { s = {}; }
   const out = JSON.parse(JSON.stringify(DEF));
   for (const k in s) { if (out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) Object.assign(out[k], s[k]); else out[k] = s[k]; }
-  if (!out.v5) { out.sort = 1; out.v5 = 1; }   // v5: most profit first by default
+  if (!out.v5) { out.sort = 1; out.v5 = 1; }
+  if (!out.v11) { out.detail = 'simple'; out.v11 = 1; }   // v11: cards start simple, details inside the item page   // v5: most profit first by default
   return out;
 }
 let S = loadSettings();
@@ -67,8 +68,9 @@ const FS = (n) => (n > 0 ? '+' : '') + F(n);
 const full = (n) => (n == null ? '–' : Math.round(n).toLocaleString('en-US'));
 function T(m) {
   if (!isFinite(m)) return 'a long time';
-  if (m < 60) return Math.max(1, Math.round(m)) + ' min';
-  const h = Math.floor(m / 60), r = Math.round(m % 60);
+  m = Math.round(m);
+  if (m < 60) return Math.max(1, m) + ' min';
+  const h = Math.floor(m / 60), r = m % 60;
   return h + 'h' + (r ? ' ' + r + 'm' : '');
 }
 function ago(sec) { if (sec < 60) return Math.round(sec) + 's ago'; if (sec < 3600) return Math.round(sec / 60) + ' min ago'; return Math.round(sec / 3600) + 'h ago'; }
@@ -135,8 +137,8 @@ function trackDrops() {
   for (const key in cur) seen[key] = { n: cur[key].n, pr: cur[key].pr, t: cur[key].t, since: seen[key] && !seen[key].gone ? seen[key].since : now, at: now };
   for (const key in seen) { const v = seen[key]; if ((v.gone && now - v.gone > 36e5) || (!v.gone && now - v.at > 36e5)) delete seen[key]; }
   try { localStorage.setItem('gpe-seen', JSON.stringify(seen)); } catch (e) { /* storage full: inbox just stays empty */ }
-  // only real ones: listed for at least 5 minutes and worth 100k+ in a buy-limit cycle
-  UI.drops = Object.entries(seen).filter(([, v]) => v.gone && v.gone - v.since >= 3e5 && v.t >= 1e5).map(([key, v]) => Object.assign({ key }, v)).sort((a, b) => b.gone - a.gone);
+  // only real ones: listed for at least 10 minutes and worth 250k+ in a buy-limit cycle
+  UI.drops = Object.entries(seen).filter(([, v]) => v.gone && v.gone - v.since >= 6e5 && v.t >= 2.5e5).map(([key, v]) => Object.assign({ key }, v)).sort((a, b) => b.gone - a.gone);
 }
 function dropsCard() {
   const d = UI.drops || []; if (!d.length) return '';
@@ -241,7 +243,7 @@ function limitPart(c) {
 // Warnings that cost money if ignored.
 function guardTags(x) {
   const c = x.c, h = x.h || {}, t = [];
-  if (h.drop != null && h.drop <= 0.97) t.push('<span class="tag bad">Sell price falling ' + Math.round((1 - h.drop) * 100) + '% this hour</span>');
+  if (h.drop != null && h.drop <= 0.97) t.push('<span class="tag bad">Sell price dropping ' + Math.round((1 - h.drop) * 100) + '%</span>');
   if (h.trend != null && h.trend < 0.8 && h.trend > 0) t.push('<span class="tag bad">Margin ' + Math.round((1 - h.trend) * 100) + '% thinner than usual</span>');
   if (c.fee) t.push('<span class="tag">' + F(c.fee) + ' fee counted</span>');
   return t.join('');
@@ -251,28 +253,62 @@ function rankBadge(x) {
   const d = x.moved;
   return '<span class="rk">#' + (x.rank + 1) + (d === 'new' ? ' <b class="up">new</b>' : d > 0 ? ' <b class="up">▲' + d + '</b>' : d < 0 ? ' <b class="dn">▼' + (-d) + '</b>' : '') + '</span>';
 }
+// The card shows only what decides the trade: what you make, the meter, buy / sell / time and one warning.
+// Everything else (each item's prices and meters, how-to, if stuck, requirements) is inside the item page.
 function pickCard(x) {
-  const c = x.c, p = x.p, fullLim = c.limit && p.amt >= c.limit, tag = x.h ? x.h.tag : '';
-  const win = S.time >= 1440 ? '4h' : TIMES.find((t) => t[0] === S.time)[1];
+  const c = x.c, p = x.p, tag = x.h ? x.h.tag : '', lp = c.cat === 'combine' ? limitPart(c) : null;
+  const flash = UI.fresh && x.moved ? (x.moved === 'new' || x.moved > 0 ? ' fl-up' : ' fl-dn') : '';
   const head = '<div class="tags">' + rankBadge(x) + (tag ? heatTag(tag) : '') + qstar(c.key) + '</div>';
-  if (c.cat === 'combine') {
-    const lo = c.finishNow, hi = c.profit, lp = limitPart(c), parts = c.ins.filter((y) => !y.rune);
-    return '<a class="item' + (tag ? ' h-' + tag : '') + '" data-k="' + c.key + '" href="#/item/' + c.key + '">' + head +
-      '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(parts.map((y) => y.label.replace(/ \(buy .*\)$/, '')).join(' + ')) + '</div></div>' +
-      '<div style="flex:none;text-align:right"><div class="pf">' + FS(hi) + '</div><div class="xs mut">profit each</div></div></div>' +
-      rangeBar(c, p, 'each') + cardParts(c, p) +
-      '<div class="grid3"><div class="cell"><div class="k">Parts cost</div><div class="v m" data-pcost="' + F(c.cost) + '">' + F(c.cost) + '</div><div class="xs mut">to ' + F(c.costHigh) + ' instantly</div></div><div class="cell"><div class="k">Sells for</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">' + possible(c, p).replace(' of ' + F(c.limit), '') + '</div><div class="v m g">' + FS(p.total) + '</div></div></div>' +
-      '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell' + (lp ? ' · max ' + lp.n + ' every 4h (' + esc(Engine.name(lp.x.id)) + ' limit)' : '') + '</span></div>' +
-      '<div class="tags">' + guardTags(x) + (c.req ? '<span class="tag">' + esc(c.req) + '</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') + '<span class="tag">If stuck ' + F(-p.loss) + '</span></div></a>';
-  }
-  return '<a class="item' + (tag ? ' h-' + tag : '') + '" data-k="' + c.key + '" href="#/item/' + c.key + '">' + head +
-    '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(howTo(c)) + '</div></div>' +
-    '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + possible(c, p) + '</div></div></div>' + rangeBar(c, p, 'total') + cardParts(c, p) +
-    '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m" data-pcost="' + F(c.cost) + '">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
-    (c.cat === 'skilling' ? '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.playEach * (c.limit || p.amt)) + ' of play</b> for all ' + F(c.limit || p.amt) + (c.limit ? ' (buy limit)' : '') + ' · ' + FS(c.profit / c.playEach * 60) + ' per hour of play' + (c.runeCost ? ' · runes counted' : '') + '</span></div>'
-      : '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · ' + (fullLim || !c.limit ? 'whole buy limit fits' : 'all ' + c.limit + ' would take ~' + T(p.fullMin)) + '</span></div>') +
-    '<div class="tags">' + guardTags(x) + (c.safe ? '<span class="tag safe">Safe: profits even if instant</span>' : '') + (c.req ? '<span class="tag">' + esc(c.req) + '</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') +
-    '<span class="tag">' + FS(p.perHour) + '/hr</span><span class="tag">' + F(c.vol) + ' trades/hr</span></div></a>';
+  const each = c.cat === 'combine', big = each ? c.profit : p.total;
+  const sub = c.cat === 'combine' ? c.ins.filter((y) => !y.rune).map((y) => y.label.replace(/ \(buy .*\)$/, '')).join(' + ')
+    : c.cat === 'skilling' ? (c.req ? c.req + ' · ' : '') + FS(c.profit) + ' each' : FS(c.profit) + ' each';
+  const warn = (guardTags(x).match(/<span class="tag bad">[^<]*<\/span>/) || [''])[0];
+  const safe = c.instantProfit > 0 ? '<span class="tag safe">Profits even if you sell instantly</span>' : '';
+  const cell = (k, v, s, attr) => '<div class="cell"><div class="k">' + k + '</div><div class="v m"' + (attr || '') + '>' + v + '</div>' + (s ? '<div class="xs mut">' + s + '</div>' : '') + '</div>';
+  const pc = ' data-pcost="' + F(c.cost) + '"';
+  const third = c.cat === 'combine' ? cell('Total', '<span class="g">' + FS(p.total) + '</span>', possible(c, p))
+    : c.cat === 'skilling' ? cell('Play time', '~' + T(c.playEach * Math.max(1, p.amt)), FS(c.profit / c.playEach * 60) + '/hr of play')
+    : cell('Time', '~' + T(c.t1), possible(c, p));
+  return '<a class="item' + (tag ? ' h-' + tag : '') + flash + '" data-k="' + c.key + '" href="#/item/' + c.key + '">' + head +
+    '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut clamp1">' + esc(sub) + '</div></div>' +
+    '<div style="flex:none;text-align:right"><div class="pf' + (big < 0 ? ' r' : '') + '" data-v="' + Math.round(big) + '">' + FS(big) + '</div><div class="xs mut">' + (each ? 'profit each' : 'for ' + F(Math.max(1, p.amt))) + '</div></div></div>' +
+    rangeBar(c, p, each ? 'each' : 'total') + (S.detail === 'full' ? cardParts(c, p, true) : '') +
+    '<div class="grid3">' + cell(each ? 'Parts cost' : 'Buy at', F(c.cost), '', pc) + cell(each ? 'Sells for' : 'Sell at', F(c.sell)) + third + '</div>' +
+    (c.cat === 'combine' ? '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell' + (lp ? ' · max ' + lp.n + ' every 4h' : '') + '</span></div>' : '') +
+    (warn || safe ? '<div class="tags">' + warn + (warn ? '' : safe) + '</div>' : '') +
+    '<div class="more">Details, every item\'s price and how to do it ' + ICON.chev(false) + '</div></a>';
+}
+// ---------- fun: numbers roll to their new value, sales get a celebration ----------
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function rollNumbers() {
+  const last = UI.pfLast || (UI.pfLast = {});
+  document.querySelectorAll('.item[data-k] .pf[data-v]').forEach((el) => {
+    const k = el.closest('.item').dataset.k, to = +el.dataset.v, from = last[k];
+    last[k] = to;
+    if (calm || from == null || from === to || (UI.slide[k] && UI.slide[k].some((t) => t < 0.995))) return;
+    const t0 = performance.now(), dur = 650;
+    el.classList.add(to > from ? 'rise' : 'fall');
+    const step = (now) => { const q = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - q, 3); el.textContent = FS(Math.round(from + (to - from) * e)); if (q < 1) requestAnimationFrame(step); else setTimeout(() => el.classList.remove('rise', 'fall'), 400); };
+    requestAnimationFrame(step);
+  });
+}
+function confetti() {
+  if (calm) return;
+  const box = document.createElement('div'); box.className = 'confetti';
+  const cols = ['#E2B04A', '#5BD68A', '#F5C451', '#8CC4FF', '#FF8A7A'];
+  for (let i = 0; i < 46; i++) { const s = document.createElement('i'); s.style.left = Math.random() * 100 + '%'; s.style.background = cols[i % cols.length]; s.style.animationDelay = Math.random() * 0.25 + 's'; s.style.setProperty('--dx', (Math.random() * 160 - 80) + 'px'); s.style.setProperty('--r', (Math.random() * 720 - 360) + 'deg'); box.appendChild(s); }
+  document.body.appendChild(box); setTimeout(() => box.remove(), 2200);
+}
+// called after each update from the PC: a new sale gets a toast, a profitable one gets confetti
+function celebrateSales(st) {
+  const r = (st && st.recent) || []; if (!r.length) return;
+  const newest = r[0].t, seen = +localStorage.getItem('gpe-lastsale') || 0;
+  localStorage.setItem('gpe-lastsale', newest);
+  if (!seen || newest <= seen) return;
+  const fresh = r.filter((x) => x.t > seen), known = fresh.filter((x) => x.pr != null), sum = known.reduce((a, x) => a + x.pr, 0);
+  if (known.length && sum > 0) { confetti(); toast('Sold ' + fresh[0].n + (fresh.length > 1 ? ' and ' + (fresh.length - 1) + ' more' : '') + ': ' + FS(sum) + ' profit!'); }
+  else if (known.length) toast('Sold ' + fresh[0].n + ': ' + FS(sum) + '. Not every trade wins; check Favourites for your overall stats.');
+  else toast('Sold ' + fresh[0].n + ' for ' + F(fresh[0].p) + '.');
 }
 // Rank arrows: compare with the order before the last price refresh.
 function withRanks(list, rows) {
@@ -304,7 +340,7 @@ function slData(c, p, mode) {
   const parts = (c.ins || []).map((x, i) => ({ i, id: x.id, label: String(x.label).replace(/ \(buy .*\)$/, ''), qty: x.qty || 1, off: x.unit, ins: Math.max(x.p ? x.p.high : x.unit, x.unit), rune: !!x.rune }));
   const d = { key: c.key, parts, pr: c.profit, amt: p.amt || 1, mode, cat: c.cat };
   d.offT = parts.reduce((a, x) => a + x.off * x.qty, 0); d.insT = parts.reduce((a, x) => a + x.ins * x.qty, 0);
-  SL[c.key] = d; return d;
+  d.be = null; SL[c.key] = d; return d;
 }
 function slCalc(d) {
   const ts = UI.slide[d.key] || [];
@@ -314,7 +350,12 @@ function slCalc(d) {
   return { px, pay, each, tm: Math.max(0, Math.min(1, tm)), moved: d.parts.some((x) => ts[x.i] != null && ts[x.i] < 0.995) };
 }
 function rangeBar(c, p, mode) {
-  const d = slData(c, p, mode), hi = c.profit, lo = Math.round(hi - (d.insT - d.offT)), be = d.offT + hi;
+  const d = slData(c, p, mode);
+  // ends use the same rounded offers the meters show, so every number on the card agrees
+  const atT = (t) => d.parts.reduce((a, x) => { const v = x.ins > x.off ? niceP(x.ins + (x.off - x.ins) * t) : x.off; return { pay: a.pay + v * x.qty, each: a.each - (v - x.off) * x.qty }; }, { pay: 0, each: d.pr });
+  const R1 = atT(1), R0 = atT(0), hi = Math.round(R1.each), lo = Math.round(R0.each), be = Math.round(R1.pay + R1.each);
+  d.offT = R1.pay; d.insT = R0.pay;
+  if (lo < 0 && hi > 0) d.be = be;
   const L = { combine: ['Parts bought instantly', 'Parts bought with offers'], skilling: ['Materials bought instantly', 'Materials with offers'] }[c.cat] || ['Bought instantly', 'Bought with an offer'];
   const zero = lo < 0 && hi > 0 ? (-lo / (hi - lo) * 100).toFixed(1) : null;
   const fill = zero ? '<span class="neg" style="left:0;width:' + zero + '%"></span><span style="left:' + zero + '%;right:0"></span>' : '<span class="' + (hi <= 0 ? 'neg' : '') + '" style="left:0;right:0"></span>';
@@ -322,7 +363,6 @@ function rangeBar(c, p, mode) {
   return '<div class="range"><div class="row xs mut"><span>' + L[0] + '</span><span>' + L[1] + '</span></div>' +
     (can ? '<div class="rs" data-slide="' + c.key + '" role="slider" aria-label="Drag to see profit at other buy prices">' + '<div class="rbar">' + fill + '</div>' + (zero ? '<i class="be" style="left:' + zero + '%"></i>' : '') + '<b class="th" style="left:100%"></b><div class="bub"></div></div>' : '<div class="rbar">' + fill + '</div>') +
     '<div class="row s"><span><span class="num ' + (lo >= 0 ? 'g' : 'r') + '">' + FS(lo) + '</span> <span class="xs mut">at ' + full(d.insT) + '</span></span><span><span class="xs mut">at ' + full(d.offT) + '</span> <span class="num g">' + FS(hi) + '</span></span></div>' +
-    (zero ? '<div class="xs" style="text-align:center;color:var(--tx)">Break-even: pay up to <b class="num">' + full(be) + '</b>' + (d.parts.filter((x) => !x.rune).length > 1 ? ' in total' : '') + '</div>' : '') +
     (can ? '<div class="readout" data-ro="' + c.key + '"></div>' : '') + '</div>';
 }
 function slPaint(key) {
@@ -336,15 +376,15 @@ function slPaint(key) {
   });
   document.querySelectorAll('[data-ro="' + key + '"]').forEach((el) => {
     el.classList.toggle('on', r.moved);
-    el.innerHTML = r.moved ? 'You pay <b class="num">' + full(r.pay) + '</b>' + (multi ? ' in total' : '') + ' → <b class="num ' + (r.each >= 0 ? 'g' : 'r') + '">' + (r.each >= 0 ? '+' : '') + full(r.each) + ' each</b>' + (d.amt > 1 ? ' · ' + (r.each >= 0 ? '+' : '') + full(r.each * d.amt) + ' for ' + F(d.amt) : '') + ' <button class="linkbtn" data-act="slReset" data-k="' + key + '">reset</button>' : 'Drag the handle to try other offers';
+    el.innerHTML = r.moved ? 'You pay <b class="num">' + full(r.pay) + '</b>' + (multi ? ' in total' : '') + ' → <b class="num ' + (r.each >= 0 ? 'g' : 'r') + '">' + (r.each >= 0 ? '+' : '') + full(r.each) + ' each</b>' + (d.amt > 1 ? ' · ' + (r.each >= 0 ? '+' : '') + full(r.each * d.amt) + ' for ' + F(d.amt) : '') + ' <button class="linkbtn" data-act="slReset" data-k="' + key + '">reset</button>' : (d.be ? 'Break-even: pay up to <b class="num">' + full(d.be) + '</b>' + (multi ? ' in total' : '') : 'Drag the handle to try other offers');
   });
   d.parts.forEach((x) => {
     const v = r.px[x.i], t = x.ins > x.off ? (x.ins - v) / (x.ins - x.off) : 1;
     document.querySelectorAll('[data-plive="' + key + ':' + x.i + '"]').forEach((el) => { el.textContent = full(v); });
     document.querySelectorAll('[data-pslide="' + key + ':' + x.i + '"] .th').forEach((el) => { el.style.left = (Math.max(0, Math.min(1, t)) * 100).toFixed(1) + '%'; });
   });
-  document.querySelectorAll('.item[data-k="' + key + '"] [data-pcost]').forEach((el) => { el.textContent = r.moved ? full(r.pay) : el.dataset.pcost; el.classList.toggle('hl', r.moved); });
-  document.querySelectorAll('.item[data-k="' + key + '"] .pf').forEach((pf) => { const v = d.mode === 'each' ? r.each : r.each * d.amt; pf.textContent = FS(v); pf.classList.toggle('r', v < 0); });
+  document.querySelectorAll('[data-k="' + key + '"] [data-pcost]').forEach((el) => { el.textContent = r.moved ? full(r.pay) : el.dataset.pcost; el.classList.toggle('hl', r.moved); });
+  document.querySelectorAll('[data-k="' + key + '"] .pf').forEach((pf) => { const v = d.mode === 'each' ? r.each : r.each * d.amt; pf.textContent = FS(v); pf.classList.toggle('r', v < 0); });
 }
 function initSliders() { document.querySelectorAll('[data-ro]').forEach((el) => slPaint(el.dataset.ro)); }
 let SLD = null;
@@ -364,8 +404,8 @@ document.addEventListener('pointercancel', slideEnd);
 // a tap on a meter must not open the item
 document.addEventListener('click', (e) => { if (e.target.closest('[data-slide],[data-pslide]')) { e.preventDefault(); e.stopPropagation(); } }, true);
 // ---------- card details: every item in the trade, exact prices, its own meter ----------
-function cardParts(c, p) {
-  if (S.detail === 'simple' || !c.ins) return '';
+function cardParts(c, p, force) {
+  if ((!force && S.detail !== 'full') || !c.ins) return '';
   let oldest = 0, slowest = Infinity;
   const buys = c.ins.map((x, i) => ({ x, i })).filter(({ x }) => !x.rune && x.p), multi = buys.length > 1;
   const buyRow = ({ x, i }) => {
@@ -374,7 +414,7 @@ function cardParts(c, p) {
     return '<div class="pr"><div class="pn"><span class="side b">BUY</span>' + esc(String(x.label).replace(/ \(buy .*\)$/, '')) + (q !== 1 ? ' <span class="mut">×' + (Math.round(q * 100) / 100) + '</span>' : '') + '</div>' +
       '<div class="pv"><span class="xs mut">offer </span><b class="num" data-plive="' + c.key + ':' + i + '">' + full(x.unit) + '</b></div>' +
       (multi && pp.high > x.unit ? '<div class="rs mini" data-pslide="' + c.key + ':' + i + '" aria-label="Drag to change the offer for this item"><div class="rbar"><span style="left:0;right:0"></span></div><b class="th" style="left:100%"></b></div>' : '') +
-      '<div class="pdt">aim ' + full(lo) + (full(x.unit) !== full(lo) ? ' – ' + full(x.unit) : '') + ' · instant ' + full(pp.high) + ' · <span class="' + (max > pp.high ? 'g' : 'r') + '">max ' + full(max) + '</span>' + (Engine.limit(x.id) ? ' · limit ' + F(Engine.limit(x.id)) : '') + ' · traded ' + ago(pp.fresh) + '</div></div>';
+      '<div class="pdt">aim ' + full(niceP(lo)) + (niceP(x.unit) !== niceP(lo) ? ' – ' + full(niceP(x.unit)) : '') + ' · instant ' + full(pp.high) + ' · <span class="' + (max > pp.high ? 'g' : 'r') + '">max ' + full(max) + '</span>' + (Engine.limit(x.id) ? ' · limit ' + F(Engine.limit(x.id)) : '') + ' · traded ' + ago(pp.fresh) + '</div></div>';
   };
   const sellRow = (x) => { const pp = x.p; oldest = Math.max(oldest, pp.age || 0); slowest = Math.min(slowest, pp.vol || 0);
     return '<div class="pr"><div class="pn"><span class="side s">SELL</span>' + esc(x.label) + '</div><div class="pv"><span class="xs mut">list at </span><b class="num">' + full(x.unit) + '</b></div><div class="pdt">instant ' + full(pp.low) + ' · tax ' + full(x.tax || 0) + ' · traded ' + ago(pp.fresh) + '</div></div>'; };
@@ -775,6 +815,9 @@ function vItem(key) {
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
   h += '<div class="cols"><div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
   if (!p0) return h + '<div class="err">No recent trades for this item in the live feed.</div></div>';
+  if (c) { const pz = Engine.plan(c, S.filt ? S.time : 1440, S.useGp ? budget() : Infinity);
+    h += '<section class="card offer" data-k="' + c.key + '" aria-label="Your offers"><div class="row"><h2>Your offers</h2><div style="text-align:right"><div class="pf' + (c.profit < 0 ? ' r' : ' g') + '">' + FS(c.profit) + '</div><div class="xs mut">profit each</div></div></div>' + rangeBar(c, pz, 'each') + cardParts(c, pz, true) +
+      '<div class="grid3"><div class="cell"><div class="k">' + (c.ins.length > 1 ? 'Parts cost' : 'Buy at') + '</div><div class="v m" data-pcost="' + full(c.cost) + '">' + full(c.cost) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-c.stuck) + '</div><div class="xs mut">selling back now</div></div><div class="cell"><div class="k">' + possible(c, pz).replace(' of ' + F(c.limit), '') + '</div><div class="v m g">' + FS(pz.total) + '</div></div></div></section>'; }
   if (c && c.kind === 'recipe') h += howCard(c);
   if (c) { const hh = Engine.heat(c); if (hh.tag) h += '<section class="card h-' + hh.tag + '"><div class="tags">' + heatTag(hh.tag) + '</div><p class="m soft" style="margin:0;line-height:1.45">' + HEAT[hh.tag].d + '</p><p class="note" style="margin:0">' + heatWhy(hh) + '</p></section>'; else h += '<p class="note" style="margin:0">' + heatWhy(hh) + '</p>'; }
   // price range + chart
@@ -920,7 +963,7 @@ function vSettings() {
     '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Account</span><div class="seg in"><button class="' + (S.members ? 'on' : '') + '" data-act="setv" data-k="members" data-v="1">Members (8 slots)</button><button class="' + (!S.members ? 'on' : '') + '" data-act="setv" data-k="members" data-v="0">Free (3 slots)</button></div></div>' +
     sw('onlySafe', S.onlySafe, 'Only safe flips', 'Hide trades that lose money if you sell instantly') +
     sw('skipTax', S.skipTax, 'Skip tax-heavy items', 'Hide items where the GE tax is bigger than your profit') +
-    '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Cards show</span><div class="seg in">' + [['full', 'Full details'], ['simple', 'Simple']].map(([v, l]) => '<button class="' + ((S.detail || 'full') === v ? 'on' : '') + '" data-act="detail" data-v="' + v + '">' + l + '</button>').join('') + '</div><span class="xs mut">Full lists every item with its buy range and the most you can pay. Simple hides that once you know the trades.</span></div></section>';
+    '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Cards show</span><div class="seg in">' + [['simple', 'Simple'], ['full', 'Full details']].map(([v, l]) => '<button class="' + ((S.detail || 'simple') === v ? 'on' : '') + '" data-act="detail" data-v="' + v + '">' + l + '</button>').join('') + '</div><span class="xs mut">Simple keeps cards clean; the prices and meters of every item are inside the item page. Full also shows them on the cards.</span></div></section>';
   h += '<section class="card" aria-label="Alerts" style="gap:0"><h2 style="margin-bottom:4px">Alerts (sent by your PC to the ntfy app)</h2>' +
     sw('fill', S.alerts.fill, 'Bought or sold', 'With price, tax and profit or loss', 'alerts') +
     sw('slow', S.alerts.slow, 'Offer not filling', 'After 15 min, with a price that fills now', 'alerts') +
@@ -956,7 +999,7 @@ function vSettings() {
 function render() {
   const v = $('#view');
   const fn = { now: vNow, combine: () => vList('combine'), flips: () => vList('flips'), skilling: () => vList('skilling'), item: () => vItem(UI.arg), trades: vTrades, favs: vFavs, settings: vSettings, stuck: () => vStuck(+UI.arg), rescue: () => vRescue(UI.arg) }[UI.route] || vNow;
-  try { v.innerHTML = fn(); initSliders(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
+  try { v.innerHTML = fn(); initSliders(); rollNumbers(); UI.fresh = false; } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
   const navOn = UI.route === 'item' ? ((Engine.byKey(UI.arg) || {}).cat || '') : ['stuck', 'rescue'].includes(UI.route) ? 'trades' : UI.route;
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === navOn));
   if (['combine', 'flips', 'skilling'].includes(UI.route) && UI.q) showSug();
@@ -1134,9 +1177,10 @@ const typing = () => { const a = document.activeElement; return SLD || a && (a.t
 async function refreshPrices(force) {
   try {
     await Engine.refreshLatest();
-    if (force || Date.now() - Engine.st.at.vol > 6e5) await Engine.refreshVolumes();
+    if (force || Date.now() - Engine.st.at.vol > 3e5) await Engine.refreshVolumes();
   } catch (e) { if (force) toast('Price feed did not answer. Trying again soon.'); }
   try { trackDrops(); } catch (e) { console.error(e); }
+  UI.fresh = true;
   if (!typing()) render();
 }
 async function refreshSync(force) {
@@ -1144,6 +1188,7 @@ async function refreshSync(force) {
   const before = Sync.state && Sync.state.at;
   await Sync.refresh(S.topic);
   const st = Sync.state;
+  try { celebrateSales(st); } catch (e) { console.error(e); }
   if (st && st.reply && st.reply.t > UI.lastReply && UI.lastReply) toast(st.reply.msg.slice(0, 160));
   if (st && st.reply) UI.lastReply = st.reply.t;
   if ((force || (st && st.at !== before)) && !typing()) render();

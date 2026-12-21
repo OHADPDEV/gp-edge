@@ -1,13 +1,14 @@
 // GP Edge price engine.
 // Live prices: OSRS Wiki real-time prices API (https://prices.runescape.wiki), fed by RuneLite players.
 //   latest = last instant-buy (high) and instant-sell (low) price of every item
-//   1h / 6h = average prices and trade counts, used for realistic prices and trade times
+//   5m = average prices of the last 5 minutes (freshest realistic price, refreshed every minute)
+//   1h / 6h / 24h = average prices and trade counts, used for trade times and trends
 'use strict';
 const Engine = (() => {
   const API = 'https://prices.runescape.wiki/api/v1/osrs';
   const SHARE = 0.25;          // you can expect to get about 1 in 4 of the trades at your price
   const MIN_SIDE_MIN = 2;      // even liquid items take a couple of minutes per side
-  const st = { map: {}, latest: {}, v1: {}, v6: {}, v24: {}, recipes: [], at: { latest: 0, vol: 0, map: 0 } };
+  const st = { map: {}, latest: {}, v5: {}, v1: {}, v6: {}, v24: {}, recipes: [], at: { latest: 0, vol: 0, map: 0 } };
   const COMP = {
     A: { label: 'Armadylean plates', src: [[11826, 1], [11830, 3], [11828, 4]] },
     B: { label: 'Bandosian components', src: [[11834, 2], [11832, 3]] },
@@ -32,7 +33,10 @@ const Engine = (() => {
     try { localStorage.setItem('gpe-map', JSON.stringify({ at: st.at.map, items })); } catch (e) { /* storage full: keep in memory */ }
   }
   async function loadRecipes() { st.recipes = await (await fetch('data/recipes.json')).json(); }
-  async function refreshLatest() { st.latest = (await getJSON('latest')).data; st.at.latest = Date.now(); }
+  async function refreshLatest() {
+    const [l, f] = await Promise.all([getJSON('latest'), getJSON('5m').catch(() => null)]);
+    st.latest = l.data; if (f && f.data) { st.v5 = f.data; st.at.v5 = (f.timestamp || 0) * 1000; } st.at.latest = Date.now();
+  }
   async function refreshVolumes() {
     const [a, b, c] = await Promise.all([getJSON('1h'), getJSON('6h'), getJSON('24h')]);
     st.v1 = a.data; st.v6 = b.data; st.v24 = c.data; st.at.vol = Date.now();
@@ -51,15 +55,17 @@ const Engine = (() => {
   function price(id) {
     const p = st.latest[id];
     if (!p || p.low == null || p.high == null) return null;
-    const now = Date.now() / 1000, h = st.v1[id] || {}, s = st.v6[id] || {}, d = st.v24[id] || {};
+    const now = Date.now() / 1000, h = st.v1[id] || {}, s = st.v6[id] || {}, d = st.v24[id] || {}, f = st.v5[id] || {};
+    // realistic offer prices: the last 5 minutes when enough traded, else the last hour, kept inside the live spread
+    const avgL = f.avgLowPrice && f.lowPriceVolume >= 2 ? f.avgLowPrice : h.avgLowPrice, avgH = f.avgHighPrice && f.highPriceVolume >= 2 ? f.avgHighPrice : h.avgHighPrice;
     let buy = p.low, sell = p.high;
-    if (h.avgLowPrice) buy = Math.max(p.low, Math.min(h.avgLowPrice, p.high));
-    if (h.avgHighPrice) sell = Math.min(p.high, Math.max(h.avgHighPrice, p.low));
+    if (avgL) buy = Math.max(p.low, Math.min(avgL, p.high));
+    if (avgH) sell = Math.min(p.high, Math.max(avgH, p.low));
     const perHour = (a, b) => 0.5 * (a || 0) + 0.5 * ((b || 0) / 6);
     const hv = perHour(h.highPriceVolume, s.highPriceVolume), lv = perHour(h.lowPriceVolume, s.lowPriceVolume);
     const ageL = now - (p.lowTime || 0), ageH = now - (p.highTime || 0);
     return { id, low: p.low, high: p.high, buy, sell, hv, lv, vol: hv + lv,
-      avgLow: h.avgLowPrice || null, avgHigh: h.avgHighPrice || null, age: Math.max(ageL, ageH), fresh: Math.min(ageL, ageH),
+      avgLow: avgL || null, avgHigh: avgH || null, v5m: (f.highPriceVolume || 0) + (f.lowPriceVolume || 0), age: Math.max(ageL, ageH), fresh: Math.min(ageL, ageH),
       v1h: (h.highPriceVolume || 0) + (h.lowPriceVolume || 0), v24h: ((d.highPriceVolume || 0) + (d.lowPriceVolume || 0)) / 24,
       low24: d.avgLowPrice || null, high24: d.avgHighPrice || null,
       v6h: ((s.highPriceVolume || 0) + (s.lowPriceVolume || 0)) / 6, high6: s.avgHighPrice || null };
