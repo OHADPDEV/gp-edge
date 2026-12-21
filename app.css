@@ -215,3 +215,13 @@ a.set{color:inherit;text-decoration:none}
 .parts .pdt .g{color:var(--green)}.parts .pdt .r{color:var(--red)}
 .parts .side{display:inline-block;font-size:.58rem;font-weight:800;letter-spacing:.5px;padding:1px 4px;border-radius:4px;margin-right:6px;vertical-align:1px}
 .parts .side.b{background:#1E3550;color:#8CC4FF}.parts .side.s{background:#3A2C10;color:var(--gold)}
+/* v10 meters */
+.readout{display:block;min-height:2.4em;color:var(--mut)!important;font-size:.8rem;text-align:center;line-height:1.5;color:var(--tx)}
+.readout.on{color:var(--tx)!important}
+.readout .g{color:var(--green)}.readout .r{color:var(--red)}
+.linkbtn{background:none;border:0;color:var(--gold);text-decoration:underline;font-size:.72rem;padding:0 2px;cursor:pointer}
+.rs .bub{font-variant-numeric:tabular-nums;font-weight:700}
+.rs.mini{grid-column:1/-1;height:22px;margin:2px 0 0}
+.rs.mini .rbar{top:9px;height:4px}
+.rs.mini .th{top:3px;width:16px;height:16px;border-width:2px}
+.v.hl{color:var(--gold);font-size:.82rem;letter-spacing:-.2px;white-space:nowrap}

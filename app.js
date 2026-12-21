@@ -257,18 +257,18 @@ function pickCard(x) {
   const head = '<div class="tags">' + rankBadge(x) + (tag ? heatTag(tag) : '') + qstar(c.key) + '</div>';
   if (c.cat === 'combine') {
     const lo = c.finishNow, hi = c.profit, lp = limitPart(c), parts = c.ins.filter((y) => !y.rune);
-    return '<a class="item' + (tag ? ' h-' + tag : '') + '" href="#/item/' + c.key + '">' + head +
+    return '<a class="item' + (tag ? ' h-' + tag : '') + '" data-k="' + c.key + '" href="#/item/' + c.key + '">' + head +
       '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(parts.map((y) => y.label.replace(/ \(buy .*\)$/, '')).join(' + ')) + '</div></div>' +
       '<div style="flex:none;text-align:right"><div class="pf">' + FS(hi) + '</div><div class="xs mut">profit each</div></div></div>' +
       rangeBar(c, p, 'each') + cardParts(c, p) +
-      '<div class="grid3"><div class="cell"><div class="k">Parts cost</div><div class="v m">' + F(c.cost) + '</div><div class="xs mut">to ' + F(c.costHigh) + ' instantly</div></div><div class="cell"><div class="k">Sells for</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">' + possible(c, p).replace(' of ' + F(c.limit), '') + '</div><div class="v m g">' + FS(p.total) + '</div></div></div>' +
+      '<div class="grid3"><div class="cell"><div class="k">Parts cost</div><div class="v m" data-pcost="' + F(c.cost) + '">' + F(c.cost) + '</div><div class="xs mut">to ' + F(c.costHigh) + ' instantly</div></div><div class="cell"><div class="k">Sells for</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">' + possible(c, p).replace(' of ' + F(c.limit), '') + '</div><div class="v m g">' + FS(p.total) + '</div></div></div>' +
       '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell' + (lp ? ' · max ' + lp.n + ' every 4h (' + esc(Engine.name(lp.x.id)) + ' limit)' : '') + '</span></div>' +
       '<div class="tags">' + guardTags(x) + (c.req ? '<span class="tag">' + esc(c.req) + '</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') + '<span class="tag">If stuck ' + F(-p.loss) + '</span></div></a>';
   }
-  return '<a class="item' + (tag ? ' h-' + tag : '') + '" href="#/item/' + c.key + '">' + head +
+  return '<a class="item' + (tag ? ' h-' + tag : '') + '" data-k="' + c.key + '" href="#/item/' + c.key + '">' + head +
     '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(howTo(c)) + '</div></div>' +
     '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + possible(c, p) + '</div></div></div>' + rangeBar(c, p, 'total') + cardParts(c, p) +
-    '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
+    '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m" data-pcost="' + F(c.cost) + '">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
     (c.cat === 'skilling' ? '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.playEach * (c.limit || p.amt)) + ' of play</b> for all ' + F(c.limit || p.amt) + (c.limit ? ' (buy limit)' : '') + ' · ' + FS(c.profit / c.playEach * 60) + ' per hour of play' + (c.runeCost ? ' · runes counted' : '') + '</span></div>'
       : '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · ' + (fullLim || !c.limit ? 'whole buy limit fits' : 'all ' + c.limit + ' would take ~' + T(p.fullMin)) + '</span></div>') +
     '<div class="tags">' + guardTags(x) + (c.safe ? '<span class="tag safe">Safe: profits even if instant</span>' : '') + (c.req ? '<span class="tag">' + esc(c.req) + '</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') +
@@ -295,72 +295,98 @@ function noTopicCard(what) {
 }
 
 const wrench = () => favLink() + '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>';
-// ---------- profit slider: drag between buying instantly and buying with an offer ----------
-// Profit each at buy price B (sell price stays as listed): profit - (B - offer price).
-function instantPrice(c) { return c.costHigh != null ? c.costHigh : c.ins && c.ins[0] && c.ins[0].p ? c.ins[0].p.high : c.cost; }
+// ---------- profit meters: drag between buying instantly and buying with an offer ----------
+// The main meter moves every item together; each item row has its own meter to fine-tune one piece.
+// Profit each = profit at offer prices - what you pay above the offer price for each item.
+const SL = {};   // per card: parts, totals, profit
+const niceP = (v) => (v >= 1e6 ? Math.round(v / 1e3) * 1e3 : v >= 1e4 ? Math.round(v / 100) * 100 : v >= 1e3 ? Math.round(v / 10) * 10 : Math.round(v));
+function slData(c, p, mode) {
+  const parts = (c.ins || []).map((x, i) => ({ i, id: x.id, label: String(x.label).replace(/ \(buy .*\)$/, ''), qty: x.qty || 1, off: x.unit, ins: Math.max(x.p ? x.p.high : x.unit, x.unit), rune: !!x.rune }));
+  const d = { key: c.key, parts, pr: c.profit, amt: p.amt || 1, mode, cat: c.cat };
+  d.offT = parts.reduce((a, x) => a + x.off * x.qty, 0); d.insT = parts.reduce((a, x) => a + x.ins * x.qty, 0);
+  SL[c.key] = d; return d;
+}
+function slCalc(d) {
+  const ts = UI.slide[d.key] || [];
+  let pay = 0, over = 0;
+  const px = d.parts.map((x) => { const t = ts[x.i] == null ? 1 : ts[x.i], v = x.ins > x.off ? niceP(x.ins + (x.off - x.ins) * t) : x.off; pay += v * x.qty; over += (v - x.off) * x.qty; return v; });
+  const each = Math.round(d.pr - over), tm = d.insT > d.offT ? (d.insT - pay) / (d.insT - d.offT) : 1;
+  return { px, pay, each, tm: Math.max(0, Math.min(1, tm)), moved: d.parts.some((x) => ts[x.i] != null && ts[x.i] < 0.995) };
+}
 function rangeBar(c, p, mode) {
-  const offP = c.cost, insP = Math.max(instantPrice(c), offP), hi = c.profit, lo = hi - (insP - offP), be = offP + hi;
-  const L = { combine: ['Parts bought instantly', 'Parts bought with offers', 'Pay for parts'], flips: ['Bought instantly', 'Bought with an offer', 'Buy at'], skilling: ['Materials bought instantly', 'Materials with offers', 'Pay for materials'] }[c.cat] || ['Bought instantly', 'Bought with an offer', 'Buy at'];
+  const d = slData(c, p, mode), hi = c.profit, lo = Math.round(hi - (d.insT - d.offT)), be = d.offT + hi;
+  const L = { combine: ['Parts bought instantly', 'Parts bought with offers'], skilling: ['Materials bought instantly', 'Materials with offers'] }[c.cat] || ['Bought instantly', 'Bought with an offer'];
   const zero = lo < 0 && hi > 0 ? (-lo / (hi - lo) * 100).toFixed(1) : null;
   const fill = zero ? '<span class="neg" style="left:0;width:' + zero + '%"></span><span style="left:' + zero + '%;right:0"></span>' : '<span class="' + (hi <= 0 ? 'neg' : '') + '" style="left:0;right:0"></span>';
+  const can = d.insT > d.offT;
   return '<div class="range"><div class="row xs mut"><span>' + L[0] + '</span><span>' + L[1] + '</span></div>' +
-    (insP > offP ? '<div class="rs" data-slide="' + c.key + '" data-off="' + offP + '" data-ins="' + insP + '" data-pr="' + hi + '" data-amt="' + (p.amt || 1) + '" data-mode="' + mode + '" data-lbl="' + L[2] + '" role="slider" aria-label="Drag to see profit at other buy prices" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">' +
-      '<div class="rbar">' + fill + '</div>' + (zero ? '<i class="be" style="left:' + zero + '%"></i>' : '') + '<b class="th" style="left:100%"></b><div class="bub"></div></div>' : '<div class="rbar">' + fill + '</div>') +
-    '<div class="row s"><span><span class="num ' + (lo >= 0 ? 'g' : 'r') + '">' + FS(lo) + '</span> <span class="xs mut">at ' + F(insP) + '</span></span>' + (zero ? '<span class="xs" style="color:var(--tx)">break-even ' + F(be) + '</span>' : '') + '<span><span class="xs mut">at ' + F(offP) + '</span> <span class="num g">' + FS(hi) + '</span></span></div></div>';
+    (can ? '<div class="rs" data-slide="' + c.key + '" role="slider" aria-label="Drag to see profit at other buy prices">' + '<div class="rbar">' + fill + '</div>' + (zero ? '<i class="be" style="left:' + zero + '%"></i>' : '') + '<b class="th" style="left:100%"></b><div class="bub"></div></div>' : '<div class="rbar">' + fill + '</div>') +
+    '<div class="row s"><span><span class="num ' + (lo >= 0 ? 'g' : 'r') + '">' + FS(lo) + '</span> <span class="xs mut">at ' + full(d.insT) + '</span></span><span><span class="xs mut">at ' + full(d.offT) + '</span> <span class="num g">' + FS(hi) + '</span></span></div>' +
+    (zero ? '<div class="xs" style="text-align:center;color:var(--tx)">Break-even: pay up to <b class="num">' + full(be) + '</b>' + (d.parts.filter((x) => !x.rune).length > 1 ? ' in total' : '') + '</div>' : '') +
+    (can ? '<div class="readout" data-ro="' + c.key + '"></div>' : '') + '</div>';
 }
-function slideTo(el, t, show) {
-  t = Math.max(0, Math.min(1, t));
-  const off = +el.dataset.off, ins = +el.dataset.ins, pr = +el.dataset.pr, amt = +el.dataset.amt;
-  const B = Math.round(ins + (off - ins) * t), each = pr - (B - off), pct = (t * 100).toFixed(1) + '%';
-  el.querySelector('.th').style.left = pct;
-  el.setAttribute('aria-valuenow', Math.round(t * 100));
-  const bub = el.querySelector('.bub');
-  bub.style.left = pct; bub.style.transform = 'translateX(-' + pct + ')';
-  bub.innerHTML = esc(el.dataset.lbl) + ' <b>' + F(B) + '</b> · <b class="' + (each >= 0 ? 'g' : 'r') + '">' + FS(each) + ' each</b>' + (amt > 1 ? ' <span class="mut">(' + FS(each * amt) + ' for ' + F(amt) + ')</span>' : '');
-  el.classList.toggle('show', !!show || t < 0.995);
-  const card = el.closest('.item'), pf = card && card.querySelector('.pf');
-  if (pf) { const v = el.dataset.mode === 'each' ? each : each * amt; pf.textContent = FS(v); pf.classList.toggle('r', v < 0); }
-  UI.slide[el.dataset.slide] = t;
+function slPaint(key) {
+  const d = SL[key]; if (!d) return;
+  const r = slCalc(d), pct = (r.tm * 100).toFixed(1) + '%', multi = d.parts.filter((x) => !x.rune).length > 1;
+  document.querySelectorAll('[data-slide="' + key + '"]').forEach((el) => {
+    el.querySelector('.th').style.left = pct;
+    const bub = el.querySelector('.bub'); bub.style.left = pct; bub.style.transform = 'translateX(-' + pct + ')';
+    bub.textContent = full(r.pay);
+    el.classList.toggle('show', r.moved || el.classList.contains('drag'));
+  });
+  document.querySelectorAll('[data-ro="' + key + '"]').forEach((el) => {
+    el.classList.toggle('on', r.moved);
+    el.innerHTML = r.moved ? 'You pay <b class="num">' + full(r.pay) + '</b>' + (multi ? ' in total' : '') + ' → <b class="num ' + (r.each >= 0 ? 'g' : 'r') + '">' + (r.each >= 0 ? '+' : '') + full(r.each) + ' each</b>' + (d.amt > 1 ? ' · ' + (r.each >= 0 ? '+' : '') + full(r.each * d.amt) + ' for ' + F(d.amt) : '') + ' <button class="linkbtn" data-act="slReset" data-k="' + key + '">reset</button>' : 'Drag the handle to try other offers';
+  });
+  d.parts.forEach((x) => {
+    const v = r.px[x.i], t = x.ins > x.off ? (x.ins - v) / (x.ins - x.off) : 1;
+    document.querySelectorAll('[data-plive="' + key + ':' + x.i + '"]').forEach((el) => { el.textContent = full(v); });
+    document.querySelectorAll('[data-pslide="' + key + ':' + x.i + '"] .th').forEach((el) => { el.style.left = (Math.max(0, Math.min(1, t)) * 100).toFixed(1) + '%'; });
+  });
+  document.querySelectorAll('.item[data-k="' + key + '"] [data-pcost]').forEach((el) => { el.textContent = r.moved ? full(r.pay) : el.dataset.pcost; el.classList.toggle('hl', r.moved); });
+  document.querySelectorAll('.item[data-k="' + key + '"] .pf').forEach((pf) => { const v = d.mode === 'each' ? r.each : r.each * d.amt; pf.textContent = FS(v); pf.classList.toggle('r', v < 0); });
 }
-function initSliders() {
-  document.querySelectorAll('[data-slide]').forEach((el) => { const t = UI.slide[el.dataset.slide]; if (t != null && t < 0.995) slideTo(el, t); });
-}
+function initSliders() { document.querySelectorAll('[data-ro]').forEach((el) => slPaint(el.dataset.ro)); }
 let SLD = null;
-const slideT = (el, e) => { const r = el.getBoundingClientRect(); return (e.clientX - r.left) / r.width; };
+function slSet(el, e) {
+  const r = el.getBoundingClientRect(), t = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+  if (el.dataset.slide) { const d = SL[el.dataset.slide]; UI.slide[d.key] = d.parts.map(() => t); slPaint(d.key); }
+  else { const [k, i] = el.dataset.pslide.split(':'), d = SL[k]; const ts = UI.slide[k] || d.parts.map(() => 1); ts[+i] = t; UI.slide[k] = ts; slPaint(k); }
+}
 document.addEventListener('pointerdown', (e) => {
-  const el = e.target.closest('[data-slide]'); if (!el) return;
-  e.preventDefault(); SLD = el; el.setPointerCapture(e.pointerId); el.classList.add('drag'); slideTo(el, slideT(el, e), true);
+  const el = e.target.closest('[data-slide],[data-pslide]'); if (!el) return;
+  e.preventDefault(); SLD = el; el.setPointerCapture(e.pointerId); el.classList.add('drag'); slSet(el, e);
 });
-document.addEventListener('pointermove', (e) => { if (SLD) slideTo(SLD, slideT(SLD, e), true); });
-const slideEnd = () => { if (!SLD) return; SLD.classList.remove('drag'); slideTo(SLD, UI.slide[SLD.dataset.slide]); SLD = null; };
+document.addEventListener('pointermove', (e) => { if (SLD) slSet(SLD, e); });
+const slideEnd = () => { if (!SLD) return; SLD.classList.remove('drag'); const k = SLD.dataset.slide || SLD.dataset.pslide.split(':')[0]; SLD = null; slPaint(k); };
 document.addEventListener('pointerup', slideEnd);
 document.addEventListener('pointercancel', slideEnd);
-// a tap on the slider must not open the item
-document.addEventListener('click', (e) => { if (e.target.closest('[data-slide]')) { e.preventDefault(); e.stopPropagation(); } }, true);
-// ---------- card details: every item in the trade, its buy range and the most you can pay ----------
+// a tap on a meter must not open the item
+document.addEventListener('click', (e) => { if (e.target.closest('[data-slide],[data-pslide]')) { e.preventDefault(); e.stopPropagation(); } }, true);
+// ---------- card details: every item in the trade, exact prices, its own meter ----------
 function cardParts(c, p) {
   if (S.detail === 'simple' || !c.ins) return '';
-  const parts = c.ins.filter((x) => !x.rune && x.p);
   let oldest = 0, slowest = Infinity;
-  const row = (x, sell) => {
-    const q = sell ? 1 : x.qty || 1, pp = x.p;
+  const buys = c.ins.map((x, i) => ({ x, i })).filter(({ x }) => !x.rune && x.p), multi = buys.length > 1;
+  const buyRow = ({ x, i }) => {
+    const q = x.qty || 1, pp = x.p, max = Math.floor(x.unit + c.profit / q), lo = Math.min(pp.low, x.unit);
     oldest = Math.max(oldest, pp.age || 0); slowest = Math.min(slowest, pp.vol || 0);
-    const nm = esc(String(x.label).replace(/ \(buy .*\)$/, '')) + (q !== 1 ? ' <span class="mut">×' + (Math.round(q * 100) / 100) + '</span>' : '');
-    if (sell) return '<div class="pr"><div class="pn"><span class="side s">SELL</span>' + nm + '</div><div class="pv"><b>' + F(x.unit) + '</b></div>' +
-      '<div class="pdt">instant ' + F(pp.low) + ' · tax ' + F(x.tax || 0) + ' · traded ' + ago(pp.fresh) + '</div></div>';
-    const max = x.unit + c.profit / q, lo = Math.min(pp.low, x.unit);
-    return '<div class="pr"><div class="pn"><span class="side b">BUY</span>' + nm + '</div><div class="pv"><b>' + F(lo) + (F(x.unit) !== F(lo) ? ' – ' + F(x.unit) : '') + '</b></div>' +
-      '<div class="pdt">instant ' + F(pp.high) + ' · <span class="' + (max > pp.high ? 'g' : 'r') + '">max ' + F(max) + '</span>' + (Engine.limit(x.id) ? ' · limit ' + F(Engine.limit(x.id)) : '') + ' · traded ' + ago(pp.fresh) + '</div></div>';
+    return '<div class="pr"><div class="pn"><span class="side b">BUY</span>' + esc(String(x.label).replace(/ \(buy .*\)$/, '')) + (q !== 1 ? ' <span class="mut">×' + (Math.round(q * 100) / 100) + '</span>' : '') + '</div>' +
+      '<div class="pv"><span class="xs mut">offer </span><b class="num" data-plive="' + c.key + ':' + i + '">' + full(x.unit) + '</b></div>' +
+      (multi && pp.high > x.unit ? '<div class="rs mini" data-pslide="' + c.key + ':' + i + '" aria-label="Drag to change the offer for this item"><div class="rbar"><span style="left:0;right:0"></span></div><b class="th" style="left:100%"></b></div>' : '') +
+      '<div class="pdt">aim ' + full(lo) + (full(x.unit) !== full(lo) ? ' – ' + full(x.unit) : '') + ' · instant ' + full(pp.high) + ' · <span class="' + (max > pp.high ? 'g' : 'r') + '">max ' + full(max) + '</span>' + (Engine.limit(x.id) ? ' · limit ' + F(Engine.limit(x.id)) : '') + ' · traded ' + ago(pp.fresh) + '</div></div>';
   };
-  let h = '<div class="parts">' + parts.map((x) => row(x)).join('') + (c.outs || []).filter((x) => x.p).map((x) => row(x, true)).join('');
-  if (c.runeCost) h += '<div class="pdt" style="padding:2px 0 0">Runes ~' + F(c.runeCost) + ' each, already counted</div>';
-  if (c.fee) h += '<div class="pdt" style="padding:2px 0 0">NPC fee ' + F(c.fee) + ', already counted</div>';
+  const sellRow = (x) => { const pp = x.p; oldest = Math.max(oldest, pp.age || 0); slowest = Math.min(slowest, pp.vol || 0);
+    return '<div class="pr"><div class="pn"><span class="side s">SELL</span>' + esc(x.label) + '</div><div class="pv"><span class="xs mut">list at </span><b class="num">' + full(x.unit) + '</b></div><div class="pdt">instant ' + full(pp.low) + ' · tax ' + full(x.tax || 0) + ' · traded ' + ago(pp.fresh) + '</div></div>'; };
+  let h = '<div class="parts">' + buys.map(buyRow).join('') + (c.outs || []).filter((x) => x.p).map(sellRow).join('');
+  if (c.runeCost) h += '<div class="pdt" style="padding:2px 0 0">Runes ~' + full(c.runeCost) + ' each, already counted</div>';
+  if (c.fee) h += '<div class="pdt" style="padding:2px 0 0">NPC fee ' + full(c.fee) + ', already counted</div>';
   const roi = c.cost ? c.profit / c.cost * 100 : 0;
   const facts = ['<span class="tag">' + roi.toFixed(roi < 1 ? 2 : 1) + '% return</span>'];
   if (oldest > 1800) facts.push('<span class="tag bad">A price is ' + T(oldest / 60) + ' old, check in game</span>');
   if (slowest < 5) facts.push('<span class="tag bad">One item barely trades (' + (Math.round(slowest * 10) / 10) + '/hr)</span>');
   if (c.instantProfit != null && c.instantProfit > 0) facts.push('<span class="tag safe">Still profits if you sell instantly</span>');
-  h += '<div class="tags" style="margin-top:4px">' + facts.join('') + '</div></div>';
+  h += '<div class="tags" style="margin-top:4px">' + facts.join('') + '</div>' + (multi ? '<p class="xs mut" style="margin:2px 0 0">Drag the big bar to move every offer together, or an item\'s own bar to change just that one.</p>' : '') + '</div>';
   return h;
 }
 // ---------- favourites ----------
@@ -992,6 +1018,7 @@ const ACT = {
   period: (el) => { UI.period = +el.dataset.i; UI.picker = UI.period === 4; render(); },
   view: (el) => { S.view = el.dataset.v; save(); render(); },
   detail: (el) => { S.detail = el.dataset.v; save(); render(); },
+  slReset: (el) => { delete UI.slide[el.dataset.k]; slPaint(el.dataset.k); },
   editStack: () => { UI.editStack = !UI.editStack; render(); if (UI.editStack) { const i = $('[data-act-change=stack]'); if (i) i.focus(); } },
   placed: (el) => startAdd(el.dataset.k),
   tab: (el) => { UI.tab = el.dataset.v; render(); },
