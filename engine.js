@@ -1,0 +1,205 @@
+// GP Edge price engine.
+// Live prices: OSRS Wiki real-time prices API (https://prices.runescape.wiki), fed by RuneLite players.
+//   latest = last instant-buy (high) and instant-sell (low) price of every item
+//   1h / 6h = average prices and trade counts, used for realistic prices and trade times
+'use strict';
+const Engine = (() => {
+  const API = 'https://prices.runescape.wiki/api/v1/osrs';
+  const SHARE = 0.25;          // you can expect to get about 1 in 4 of the trades at your price
+  const MIN_SIDE_MIN = 2;      // even liquid items take a couple of minutes per side
+  const st = { map: {}, latest: {}, v1: {}, v6: {}, recipes: [], at: { latest: 0, vol: 0, map: 0 } };
+  const COMP = {
+    A: { label: 'Armadylean plates', src: [[11826, 1], [11830, 3], [11828, 4]] },
+    B: { label: 'Bandosian components', src: [[11834, 2], [11832, 3]] },
+    C: { label: 'Crystal shards', src: [[23956, 250], [23959, 150]] }
+  };
+
+  async function getJSON(path) {
+    const r = await fetch(API + '/' + path, { cache: 'no-store' });
+    if (!r.ok) throw new Error('Price feed ' + path + ': ' + r.status);
+    return r.json();
+  }
+
+  async function loadMapping() {
+    try {
+      const c = JSON.parse(localStorage.getItem('gpe-map') || 'null');
+      if (c && Date.now() - c.at < 864e5) { st.map = c.items; st.at.map = c.at; return; }
+    } catch (e) { /* refetch */ }
+    const list = await getJSON('mapping');
+    const items = {};
+    for (const it of list) items[it.id] = [it.name, it.limit || 0, it.members ? 1 : 0, it.value || 0];
+    st.map = items; st.at.map = Date.now();
+    try { localStorage.setItem('gpe-map', JSON.stringify({ at: st.at.map, items })); } catch (e) { /* storage full: keep in memory */ }
+  }
+  async function loadRecipes() { st.recipes = await (await fetch('data/recipes.json')).json(); }
+  async function refreshLatest() { st.latest = (await getJSON('latest')).data; st.at.latest = Date.now(); }
+  async function refreshVolumes() {
+    const [a, b] = await Promise.all([getJSON('1h'), getJSON('6h')]);
+    st.v1 = a.data; st.v6 = b.data; st.at.vol = Date.now();
+  }
+  async function init() { await Promise.all([loadMapping(), loadRecipes(), refreshLatest(), refreshVolumes()]); }
+
+  const name = (id) => (st.map[id] ? st.map[id][0] : 'Item ' + id);
+  const limit = (id) => (st.map[id] ? st.map[id][1] : 0);
+  const members = (id) => (st.map[id] ? st.map[id][2] === 1 : true);
+  const tax = (p) => (p < 50 ? 0 : Math.min(Math.floor(p * 0.02), 5e6));
+  const isRune = (id) => id >= 554 && id <= 566;
+
+  // One item's prices. buy/sell are the realistic prices: no cheaper buy than the hour's average
+  // instant-sell price, no higher sale than the hour's average instant-buy price, so one lucky trade
+  // never makes a flip look better than it is.
+  function price(id) {
+    const p = st.latest[id];
+    if (!p || p.low == null || p.high == null) return null;
+    const now = Date.now() / 1000, h = st.v1[id] || {}, s = st.v6[id] || {};
+    let buy = p.low, sell = p.high;
+    if (h.avgLowPrice) buy = Math.max(p.low, Math.min(h.avgLowPrice, p.high));
+    if (h.avgHighPrice) sell = Math.min(p.high, Math.max(h.avgHighPrice, p.low));
+    const perHour = (a, b) => 0.5 * (a || 0) + 0.5 * ((b || 0) / 6);
+    const hv = perHour(h.highPriceVolume, s.highPriceVolume), lv = perHour(h.lowPriceVolume, s.lowPriceVolume);
+    const ageL = now - (p.lowTime || 0), ageH = now - (p.highTime || 0);
+    return { id, low: p.low, high: p.high, buy, sell, hv, lv, vol: hv + lv,
+      avgLow: h.avgLowPrice || null, avgHigh: h.avgHighPrice || null, age: Math.max(ageL, ageH), fresh: Math.min(ageL, ageH) };
+  }
+
+  const sideMin = (ratePerHour) => (ratePerHour > 0 ? Math.max(MIN_SIDE_MIN, 60 / ratePerHour) : Infinity);
+
+  function bestComp(key) {
+    let best = null;
+    for (const [id, n] of COMP[key].src) {
+      const p = price(id); if (!p) continue;
+      const per = p.buy / n;
+      if (!best || per < best.per) best = { per, id, n, p };
+    }
+    return best;
+  }
+
+  // A recipe: buy the inputs, make or combine, sell the outputs. All numbers are per one recipe.
+  function calcRecipe(r, idx) {
+    const ins = [], outs = [];
+    let cost = 0, costHigh = 0, stuck = 0, buyRate = Infinity, lim = Infinity, maxAge = 0, buyMin = 0;
+    for (const [what, q] of r.in) {
+      let p, k, id, label;
+      if (typeof what === 'string') {
+        const b = bestComp(what); if (!b) return null;
+        p = b.p; id = b.id; k = q / b.n; label = COMP[what].label + ' x' + q + ' (buy ' + name(id) + ', it gives ' + b.n + ')';
+      } else {
+        p = price(what); if (!p) return null;
+        id = what; k = q; label = name(id) + (q !== 1 ? ' x' + q : '');
+      }
+      const c = p.buy * k;
+      cost += c; costHigh += p.high * k;
+      stuck += c - k * (p.low - tax(p.low));
+      maxAge = Math.max(maxAge, p.age);
+      if (!isRune(id)) {
+        const rate = SHARE * p.lv / k;
+        buyRate = Math.min(buyRate, rate);
+        buyMin = Math.max(buyMin, sideMin(rate));
+      }
+      const l = limit(id); if (l) lim = Math.min(lim, Math.floor(l / k));
+      ins.push({ id, label, qty: k, unit: p.buy, cost: c, p });
+    }
+    let sell = 0, taxE = 0, instant = 0, sellRate = Infinity, sellMin = 0;
+    for (const [id, q] of r.out) {
+      const p = price(id); if (!p) return null;
+      sell += p.sell * q; taxE += tax(p.sell) * q; instant += (p.low - tax(p.low)) * q;
+      maxAge = Math.max(maxAge, p.age);
+      const rate = SHARE * p.hv / q;
+      sellRate = Math.min(sellRate, rate); sellMin = Math.max(sellMin, sideMin(rate));
+      outs.push({ id, label: name(id) + (q !== 1 ? ' x' + q : ''), qty: q, unit: p.sell, tax: tax(p.sell), p });
+    }
+    const craftMin = r.k > 0 ? r.k * 0.6 / 10 / 60 : 1 / 60 * 30;
+    const rate = Math.min(buyRate, sellRate);
+    const profit = sell - taxE - cost;
+    return {
+      key: 'r' + idx, kind: 'recipe', type: r.t, name: r.n, ammo: r.k > 0, ins, outs,
+      cost, costHigh, sell, tax: taxE, profit, instantProfit: instant - cost, stuck: Math.max(0, stuck),
+      safe: instant - cost > 0, rate: isFinite(rate) ? rate : 0, limit: isFinite(lim) ? lim : 0,
+      t1: buyMin + craftMin + sellMin, buyMin, sellMin, craftMin, slots: ins.length,
+      vol: Math.min(...outs.map(o => o.p.vol)), ageMin: maxAge / 60, hidden: maxAge > 3600,
+      members: ins.concat(outs).some(x => members(x.id))
+    };
+  }
+
+  // A simple flip: buy one item at the low price, sell it at the high price.
+  function calcFlip(id) {
+    const p = price(id); if (!p) return null;
+    const lim = limit(id); if (!lim) return null;
+    if (p.age > 1200 || p.buy < 50) return null;
+    const t = tax(p.sell), profit = p.sell - t - p.buy;
+    if (profit <= 0 || profit / p.buy > 0.3) return null;   // huge gaps are usually stale or rigged prices
+    const br = SHARE * p.lv, sr = SHARE * p.hv;
+    if (br <= 0 || sr <= 0) return null;
+    return {
+      key: 'f' + id, kind: 'flip', name: name(id), id, ins: [{ id, label: name(id), qty: 1, unit: p.buy, cost: p.buy, p }],
+      outs: [{ id, label: name(id), qty: 1, unit: p.sell, tax: t, p }],
+      cost: p.buy, sell: p.sell, tax: t, profit, instantProfit: p.low - tax(p.low) - p.buy,
+      stuck: Math.max(0, p.buy - (p.low - tax(p.low))), safe: p.low - tax(p.low) - p.buy > 0,
+      rate: Math.min(br, sr), limit: lim, t1: sideMin(br) + sideMin(sr), buyMin: sideMin(br), sellMin: sideMin(sr), craftMin: 0,
+      slots: 1, vol: p.vol, ageMin: p.age / 60, hidden: false, members: members(id), roi: profit / p.buy
+    };
+  }
+
+  // What you can really do in `win` minutes with `budget` gp (buy limits reset every 4 hours).
+  function plan(c, win, budget) {
+    if (!c || c.cost <= 0 || c.t1 > win) return { amt: 0, total: 0, loss: 0, perHour: 0, fullMin: 0 };
+    const w = Math.min(win, 240);
+    let amt = 1 + Math.floor(Math.max(0, w - c.t1) / 60 * c.rate);
+    if (c.limit) amt = Math.min(amt, c.limit);
+    amt = Math.min(amt, Math.floor(budget / c.cost));
+    const fullMin = c.limit ? c.t1 + Math.max(0, c.limit - 1) / Math.max(c.rate, 1e-9) * 60 : c.t1;
+    const spent = Math.min(w, c.t1 + Math.max(0, amt - 1) / Math.max(c.rate, 1e-9) * 60);
+    return { amt: Math.max(0, amt), total: Math.max(0, amt) * c.profit, loss: Math.max(0, amt) * c.stuck,
+      perHour: amt > 0 ? amt * c.profit / Math.max(spent, 30) * 60 : 0, fullMin, spent };
+  }
+
+  function allRecipes() {
+    const out = [];
+    st.recipes.forEach((r, i) => {
+      const c = calcRecipe(r, i);
+      if (c && !c.hidden && c.profit > 0 && (!c.ammo || c.vol >= 20)) out.push(c);
+    });
+    return out;
+  }
+  function allFlips() {
+    const out = [];
+    for (const id in st.latest) { const c = calcFlip(+id); if (c) out.push(c); }
+    return out;
+  }
+  function byKey(key) {
+    if (key[0] === 'r') { const i = +key.slice(1); return st.recipes[i] ? calcRecipe(st.recipes[i], i) : null; }
+    if (key[0] === 'f') return calcFlip(+key.slice(1));
+    return null;
+  }
+  function search(q, n = 12) {
+    q = q.trim().toLowerCase(); if (q.length < 2) return [];
+    const res = [];
+    for (const id in st.map) {
+      const nm = st.map[id][0].toLowerCase();
+      const at = nm.indexOf(q);
+      if (at >= 0) res.push({ id: +id, name: st.map[id][0], score: (at === 0 ? 0 : 1) + nm.length / 100 });
+    }
+    return res.sort((a, b) => a.score - b.score).slice(0, n);
+  }
+
+  // Price history for the Item screen: weighted ranges over the last 5 min / 1 h / 6 h / 24 h.
+  async function history(id) {
+    const d = (await getJSON('timeseries?id=' + id + '&timestep=5m')).data || [];
+    const now = Date.now() / 1000;
+    const range = (mins) => {
+      const pts = d.filter(x => now - x.timestamp <= mins * 60 + 300);
+      const pick = (field, vol) => {
+        const v = []; let n = 0;
+        for (const x of pts) if (x[field] != null && x[vol] > 0) { v.push([x[field], x[vol]]); n += x[vol]; }
+        if (!v.length) return null;
+        v.sort((a, b) => a[0] - b[0]);
+        const at = (q) => { let c = 0; for (const [p, w] of v) { c += w; if (c >= q * n) return p; } return v[v.length - 1][0]; };
+        return { lo: at(0.15), mid: at(0.5), hi: at(0.85), n };
+      };
+      return { buy: pick('avgLowPrice', 'lowPriceVolume'), sell: pick('avgHighPrice', 'highPriceVolume'), pts };
+    };
+    return { r5: range(10), r60: range(60), r360: range(360), r1440: range(1440) };
+  }
+
+  return { st, init, refreshLatest, refreshVolumes, price, name, limit, tax, calcRecipe, calcFlip, plan, allRecipes, allFlips, byKey, search, history, COMP };
+})();

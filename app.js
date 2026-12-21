@@ -1,0 +1,615 @@
+// GP Edge: screens, settings and wiring. Plain JavaScript, no build step.
+'use strict';
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ICON = {
+  clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+  back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+  star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>',
+  search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+  cal: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--gold)"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
+  hash: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg>',
+  graph: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M4 16l5-6 4 3 7-8"/></svg>',
+  warn: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--red);width:22px;height:22px"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
+  reset: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--blue);width:22px;height:22px"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>',
+  refresh: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>',
+  chev: (up) => '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--mut)"><path d="' + (up ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6') + '"/></svg>'
+};
+
+// ---------- settings (kept on this phone) ----------
+const DEF = {
+  minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
+  stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 0,
+  alerts: { fill: true, slow: true, limit: true, stuck: true, daily: true },
+  quiet: { on: false, from: '00:00', to: '08:00', days: '0123456', let: true }, summaryAt: '21:00',
+  favs: [], hidden: [], done: {}, pending: []
+};
+function loadSettings() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem('gpe-settings') || '{}'); } catch (e) { s = {}; }
+  const out = JSON.parse(JSON.stringify(DEF));
+  for (const k in s) { if (out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) Object.assign(out[k], s[k]); else out[k] = s[k]; }
+  return out;
+}
+let S = loadSettings();
+const save = () => { try { localStorage.setItem('gpe-settings', JSON.stringify(S)); } catch (e) { /* ignore */ } applyLook(); };
+function applyLook() {
+  const c = document.documentElement.classList;
+  c.toggle('black', S.theme === 'black'); c.toggle('sz-s', S.size === 's'); c.toggle('sz-l', S.size === 'l');
+}
+const today = () => ymd(new Date());
+function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+const UI = { route: 'now', arg: '', period: 0, picker: false, from: today().slice(0, 8) + '01', to: today(), tab: 'recipes', editStack: false,
+  side: 'b', openStep: -1, tradesTab: 'open', q: '', range: 1, hist: {}, histErr: {}, add: null, lastReply: 0 };
+
+// ---------- formatting ----------
+function F(n) {
+  if (n == null || !isFinite(n)) return '–';
+  const a = Math.abs(n), sg = n < 0 ? '−' : '';
+  if (S.numFmt === 'full') return sg + Math.round(a).toLocaleString('en-US');
+  if (a >= 1e9) return sg + (a / 1e9).toFixed(2) + 'b';
+  if (a >= 1e7) return sg + (a / 1e6).toFixed(1) + 'm';
+  if (a >= 1e6) return sg + (a / 1e6).toFixed(2) + 'm';
+  if (a >= 1e5) return sg + Math.round(a / 1e3) + 'k';
+  if (a >= 1e4) return sg + (a / 1e3).toFixed(1) + 'k';
+  return sg + Math.round(a).toLocaleString('en-US');
+}
+const FS = (n) => (n > 0 ? '+' : '') + F(n);
+const full = (n) => (n == null ? '–' : Math.round(n).toLocaleString('en-US'));
+function T(m) {
+  if (!isFinite(m)) return 'a long time';
+  if (m < 60) return Math.max(1, Math.round(m)) + ' min';
+  const h = Math.floor(m / 60), r = Math.round(m % 60);
+  return h + 'h' + (r ? ' ' + r + 'm' : '');
+}
+function ago(sec) { if (sec < 60) return Math.round(sec) + 's ago'; if (sec < 3600) return Math.round(sec / 60) + ' min ago'; return Math.round(sec / 3600) + 'h ago'; }
+function hhmm(ts) { const d = new Date(ts * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+function parseGp(t) {
+  const m = String(t || '').trim().toLowerCase().replace(/,/g, '').replace(/gp$/, '').match(/^(\d+(?:\.\d+)?)\s*([kmb]?)$/);
+  if (!m) return null;
+  return Math.round(parseFloat(m[1]) * ({ '': 1, k: 1e3, m: 1e6, b: 1e9 })[m[2]]);
+}
+const short = (n) => { if (!n) return '0'; if (n >= 1e9 && n % 1e7 === 0) return (n / 1e9) + 'b'; if (n >= 1e6 && n % 1e4 === 0) return (n / 1e6) + 'm'; if (n >= 1e3 && n % 10 === 0) return (n / 1e3) + 'k'; return String(n); };
+const TIMES = [[15, '15m'], [30, '30m'], [60, '1h'], [120, '2h'], [240, '4h'], [1440, 'Any']];
+const timeWords = (m) => ({ 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours', 240: '4 hours' }[m] || 'one 4-hour buy limit');
+let toastT = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3500); }
+
+// ---------- money: your GP stack ----------
+function money() {
+  const st = Sync.cached(); let offers = 0, held = 0, gained = 0;
+  if (st) {
+    for (const o of st.open || []) if (o.s === 'b') offers += o.q * o.p;
+    for (const h of st.hold || []) held += h.q * h.c;
+    for (const c of st.recent || []) if (c.pr != null && c.t * 1000 > S.stackAt) gained += c.pr;
+  }
+  const stack = S.stack ? S.stack + gained : 0;
+  return { stack, offers, held, free: stack ? Math.max(0, stack - offers - held - S.keep) : null };
+}
+const budget = () => { const m = money(); return m.free == null ? S.budget : Math.min(S.budget, m.free); };
+
+// ---------- picks ----------
+function listFor(kind) {
+  if (kind === 'recipes') return Engine.allRecipes();
+  if (kind === 'simple') return Engine.allFlips();
+  return S.favs.map((k) => Engine.byKey(k)).filter(Boolean);
+}
+function picks(kind, ignoreLimits) {
+  const bud = budget();
+  const sorts = [(a, b) => b.p.perHour - a.p.perHour, (a, b) => b.p.total - a.p.total, (a, b) => a.c.t1 - b.c.t1];
+  return listFor(kind)
+    .filter((c) => !S.hidden.includes(c.key) && (S.members || !c.members) && c.vol >= S.minVol)
+    .map((c) => ({ c, p: Engine.plan(c, S.time, bud) }))
+    .filter((x) => x.p.amt > 0 && (ignoreLimits || (x.p.total >= S.minProfit && x.p.loss <= S.maxLoss && (!S.onlySafe || x.c.safe) && (!S.skipTax || x.c.tax <= x.c.profit))))
+    .sort(sorts[S.sort] || sorts[0]);
+}
+function bestMoves() {
+  const all = picks('recipes').concat(picks('simple'));
+  return all.sort((a, b) => b.p.perHour - a.p.perHour);
+}
+function howTo(c) {
+  if (c.kind === 'flip') return 'Simple flip: buy low, sell high';
+  return { ge_set: 'Buy the pieces, combine at a GE clerk (Sets), sell the set', crafting: 'Buy the parts, make it, sell it', disassembly: 'Buy it, take it apart, sell the parts' }[c.type] || 'Recipe';
+}
+
+// ---------- profit periods (from the watcher's daily totals) ----------
+const PERIODS = ['Today', 'This week', 'This month', 'This year', 'Custom dates'];
+function rangeFor(i) {
+  const d = new Date(), t = ymd(d);
+  if (i === 0) return [t, t];
+  if (i === 1) { const s = new Date(d); s.setDate(d.getDate() - d.getDay()); return [ymd(s), t]; }
+  if (i === 2) return [t.slice(0, 8) + '01', t];
+  if (i === 3) return [t.slice(0, 4) + '-01-01', t];
+  return [UI.from, UI.to];
+}
+function stats(i) {
+  const st = Sync.cached(); if (!st) return null;
+  const [a, b] = rangeFor(i); let p = 0, tx = 0, n = 0; const pts = [0];
+  for (const k of Object.keys(st.months || {}).sort()) if (k >= a.slice(0, 7) && k <= b.slice(0, 7)) { const v = st.months[k]; p += v[0]; tx += v[1]; n += v[2]; pts.push(p); }
+  for (const k of Object.keys(st.days || {}).sort()) if (k >= a && k <= b) { const v = st.days[k]; p += v[0]; tx += v[1]; n += v[2]; pts.push(p); }
+  if (i === 0) { pts.length = 1; let c = 0; for (const r of (st.recent || []).slice().reverse()) if (r.pr != null && ymd(new Date(r.t * 1000)) === a) { c += r.pr; pts.push(c); } }
+  return { p, tx, n, pts, a, b };
+}
+function spark(pts, h, color, fill) {
+  if (!pts || pts.length < 2) return '<p class="note">Not enough sales in this period for a graph yet.</p>';
+  const mn = Math.min(...pts), mx = Math.max(...pts), span = mx - mn || 1, w = 318;
+  const xy = pts.map((v, i) => (i / (pts.length - 1) * w).toFixed(1) + ',' + (h - 6 - (v - mn) / span * (h - 12)).toFixed(1)).join(' ');
+  return '<svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" height="' + h + '" role="img" aria-label="Profit over this period">' +
+    (fill ? '<polygon points="' + xy + ' ' + w + ',' + h + ' 0,' + h + '" fill="' + color + '" fill-opacity=".14"/>' : '') +
+    '<polyline points="' + xy + '" fill="none" stroke="' + color + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+}
+
+// ---------- shared bits ----------
+function liveLine() {
+  const age = (Date.now() - Engine.st.at.latest) / 1000;
+  const cls = age > 600 ? 'bad' : age > 180 ? 'old' : '';
+  return '<div class="live"><span class="dot ' + cls + '"></span>Live prices · ' + ago(age) + '</div>';
+}
+function pickCard(x) {
+  const c = x.c, p = x.p, fullLim = c.limit && p.amt >= c.limit;
+  return '<a class="item" href="#/item/' + c.key + '">' +
+    '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(c.name) + '</div><div class="s mut">' + esc(howTo(c)) + '</div></div>' +
+    '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + p.amt + (c.limit ? ' of ' + c.limit : '') + ' in ' + (S.time >= 1440 ? '4h' : TIMES.find((t) => t[0] === S.time)[1]) + '</div></div></div>' +
+    '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
+    '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · ' + (fullLim || !c.limit ? 'whole buy limit fits' : 'all ' + c.limit + ' would take ~' + T(p.fullMin)) + '</span></div>' +
+    '<div class="tags">' + (c.safe ? '<span class="tag safe">Safe: profits even if instant</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') +
+    '<span class="tag">' + FS(p.perHour) + '/hr</span><span class="tag">' + F(c.vol) + ' trades/hr</span></div></a>';
+}
+function noTopicCard(what) {
+  return '<div class="card"><h2>Connect your phone chat</h2><p class="m soft" style="margin:0;line-height:1.45">' + what + ' comes from the watcher on your PC. Add your ntfy channel name in Settings once.</p><a class="btn" href="#/settings">Open Settings</a></div>';
+}
+
+// ---------- Now ----------
+function vNow() {
+  const s = stats(UI.period), m = money(), best = bestMoves(), st = Sync.cached();
+  let h = '<div class="top"><div class="brand"><div class="logo">GP</div><div><h1>GP Edge</h1>' + liveLine() + '</div></div>' +
+    '<button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button></div>';
+  // profit
+  h += '<section class="card" aria-label="Profit"><div class="row"><button class="chip" style="display:flex;align-items:center;gap:6px;background:var(--s0)" data-act="picker" aria-expanded="' + UI.picker + '">' + ICON.cal +
+    esc(UI.period === 4 ? UI.from + ' to ' + UI.to : PERIODS[UI.period]) + ICON.chev(UI.picker) + '</button>' +
+    '<div class="seg in" role="radiogroup" aria-label="Show as"><button class="' + (S.view === 'num' ? 'on' : '') + '" data-act="view" data-v="num" aria-label="Numbers" style="width:40px;min-height:34px">' + ICON.hash + '</button>' +
+    '<button class="' + (S.view === 'graph' ? 'on' : '') + '" data-act="view" data-v="graph" aria-label="Graph" style="width:40px;min-height:34px">' + ICON.graph + '</button></div></div>';
+  if (UI.picker) {
+    h += '<div class="chips">' + PERIODS.map((l, i) => '<button class="chip ' + (UI.period === i ? 'on' : '') + '" data-act="period" data-i="' + i + '">' + l + '</button>').join('') + '</div>';
+    if (UI.period === 4) h += '<div class="grid2"><label class="lbl">From<input class="inp" type="date" data-ui="from" value="' + UI.from + '"></label><label class="lbl">To<input class="inp" type="date" data-ui="to" value="' + UI.to + '"></label></div>';
+  }
+  if (!s) h += '<p class="m soft" style="margin:0">Connect your phone chat in Settings to see your profit here.</p>';
+  else {
+    h += '<div class="row end"><div><div class="s mut">Profit after tax</div><div class="big ' + (s.p >= 0 ? 'g' : 'r') + '">' + FS(s.p) + '</div></div>' +
+      '<div class="s mut" style="text-align:right;line-height:1.5"><span class="num" style="color:var(--tx)">' + s.n + '</span> sales<br>GE tax <span class="num" style="color:var(--tx)">' + F(s.tx) + '</span></div></div>';
+    if (S.view === 'graph') h += spark(s.pts, 90, '#5BD68A', true);
+  }
+  h += '</section>';
+  // stack
+  h += '<section class="card" aria-label="My GP stack"><div class="row"><div><div class="s mut">My GP stack</div><div class="num" style="font-size:1.4rem;font-weight:700">' + (m.stack ? F(m.stack) : 'Not set') + '</div></div>' +
+    '<button class="btn ghost small" data-act="editStack">' + (UI.editStack ? 'Done' : m.stack ? 'Edit' : 'Set it') + '</button></div>';
+  if (UI.editStack) h += '<label class="lbl">Cash plus everything in the GE right now (250m, 1.2b)<input class="inp" data-act-change="stack" inputmode="decimal" value="' + (S.stack ? short(m.stack) : '') + '" placeholder="200m" style="border-color:var(--gold);font-size:1.06rem"></label>';
+  if (m.stack) {
+    const pc = (n) => Math.min(100, n / m.stack * 100).toFixed(1) + '%';
+    h += '<div class="bar"><span style="background:var(--blue);width:' + pc(m.offers) + '"></span><span style="background:var(--gold);width:' + pc(m.held) + '"></span><span style="background:var(--green);flex:1"></span></div>' +
+      '<div class="grid3 xs mut"><div><span class="leg" style="background:var(--blue)"></span>In offers<div class="num m" style="color:var(--tx);font-weight:600">' + F(m.offers) + '</div></div>' +
+      '<div><span class="leg" style="background:var(--gold)"></span>Items held<div class="num m" style="color:var(--tx);font-weight:600">' + F(m.held) + '</div></div>' +
+      '<div><span class="leg" style="background:var(--green)"></span>Free to use<div class="num m g" style="font-weight:600">' + F(m.free) + '</div></div></div>' +
+      '<p class="note" style="margin:0">Goes up and down by itself as sales finish. Spent GP on something else? Tap Edit. Picks only use your free GP' + (S.keep ? ' and never touch the ' + F(S.keep) + ' you keep aside' : '') + '.</p>';
+  }
+  h += '</section>';
+  // best move
+  const top = best[0];
+  if (top) {
+    const c = top.c, p = top.p;
+    h += '<section class="card hero" aria-label="Best move now"><div class="row"><span class="s gold" style="font-weight:600;letter-spacing:.6px;text-transform:uppercase">Best move now</span><span class="tag fit">Fits your limits</span></div>' +
+      '<div><h2 style="font:700 1.35rem \'Space Grotesk\',sans-serif">' + esc(c.name) + '</h2><div class="m mut">' + esc(howTo(c)) + '</div></div>' +
+      '<div class="grid3"><div class="cell"><div class="k">Buy' + (c.ins.length > 1 ? ' all ' + c.ins.length : '') + '</div><div class="v">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell</div><div class="v">' + F(c.sell) + '</div></div><div class="cell"><div class="k">GE tax</div><div class="v">' + F(c.tax) + '</div></div></div>' +
+      '<div class="row end" style="border-top:1px solid var(--line);padding-top:12px"><div><div class="s mut">' + p.amt + (c.limit ? ' of ' + c.limit : '') + ' in your ' + timeWords(S.time) + '</div><div class="big g" style="font-size:1.75rem">' + FS(p.total) + '</div></div>' +
+      '<div style="text-align:right"><div class="s mut">Worst if stuck</div><div class="num r" style="font-weight:600">' + F(-p.loss) + '</div><div class="xs mut">' + F(c.vol) + ' trades/hr</div></div></div>' +
+      '<div class="clock cell" style="font-size:.81rem">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · uses <span class="num" style="color:var(--tx)">' + F(c.cost * p.amt) + '</span> GP and ' + c.slots + ' GE slot' + (c.slots > 1 ? 's' : '') + '</span></div>' +
+      '<div class="btns"><a class="btn" href="#/item/' + c.key + '">See prices and steps</a><button class="btn ghost" style="flex:0 0 auto" data-act="placed" data-k="' + c.key + '">I placed it</button></div></section>';
+  } else {
+    h += '<section class="card hero"><h2>Nothing fits your limits right now</h2><p class="m soft" style="margin:0;line-height:1.45">Give it more time, lower the min profit or allow a bigger loss in Flips.</p><a class="btn" href="#/flips">Open Flips</a></section>';
+  }
+  // buy limit coming back
+  if (st && (st.buys || []).length) {
+    const now = Date.now() / 1000, b = st.buys.slice().sort((x, y) => x.t - y.t)[0], left = (b.t + 14400 - now) / 60;
+    if (left > 0) h += '<a class="card info" href="#/trades" style="flex-direction:row;align-items:center;gap:12px">' + ICON.reset + '<div><div class="m" style="font-weight:600">Buy limit ready in ' + T(left) + '</div><div class="m soft">' + esc(b.n) + ': you can buy again at ' + hhmm(b.t + 14400) + '</div></div></a>';
+  }
+  if (best.length > 1) h += '<section style="display:flex;flex-direction:column;gap:8px"><div class="row"><h2 style="font:600 1rem \'Space Grotesk\',sans-serif">More picks for you</h2><a class="s gold" style="font-weight:600" href="#/flips">See all</a></div>' + best.slice(1, 4).map(pickCard).join('') + '</section>';
+  h += '<p class="note" style="text-align:center">Prices from the OSRS Wiki live feed. Profit shown is what can really sell in your ' + timeWords(S.time) + '.</p>';
+  return h;
+}
+
+// ---------- Flips ----------
+function vFlips() {
+  let h = '<div class="top"><h1>Flips</h1>' + liveLine() + '</div>' +
+    '<label class="search">' + ICON.search + '<span hidden>Search any item</span><input type="search" data-search placeholder="Search any item" value="' + esc(UI.q) + '" autocomplete="off"></label><div id="sug"></div>' +
+    '<div class="seg" role="tablist">' + [['recipes', 'Recipes'], ['simple', 'Simple'], ['favs', 'Favourites']].map(([k, l]) => '<button role="tab" class="' + (UI.tab === k ? 'on' : '') + '" data-act="tab" data-v="' + k + '">' + l + '</button>').join('') + '</div>';
+  const chipRow = (label, items, cur, act) => '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">' + label + '</span><div class="chips">' + items.map(([v, l]) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-act="' + act + '" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
+  const m = money();
+  h += '<section class="card" aria-label="Filters"><div class="row"><h2>Filters</h2><span class="s mut">' + (m.free != null ? 'Free GP <span class="num" style="color:var(--tx)">' + F(m.free) + '</span>' : 'Budget <span class="num" style="color:var(--tx)">' + F(S.budget) + '</span>') + '</span></div>' +
+    chipRow('Time I have (buy to sell)', TIMES, S.time, 'time') +
+    chipRow('Min profit per trade', [[5e4, '50k'], [1e5, '100k'], [2.5e5, '250k'], [5e5, '500k'], [1e6, '1m']], S.minProfit, 'minp') +
+    chipRow('Max loss if stuck', [[1e6, '1m'], [5e6, '5m'], [2e7, '20m'], [1e15, 'Any']], S.maxLoss, 'maxl') +
+    chipRow('Sort by', [[0, 'Profit per hour'], [1, 'Total profit'], [2, 'Fastest']], S.sort, 'sort') + '</section>';
+  const rows = picks(UI.tab);
+  h += '<p class="s mut" style="margin:0;line-height:1.4"><span class="num" style="color:var(--tx)">' + rows.length + '</span> fit. Profit shown is what you can really do in <span style="color:var(--tx)">' + timeWords(S.time) + '</span>, from how fast each item trades.</p>';
+  if (!rows.length) h += '<div class="empty">' + (UI.tab === 'favs' && !S.favs.length ? 'No favourites yet. Tap the star on any item to add it.' : 'Nothing fits right now. Give it more time, lower the min profit or allow a bigger loss.') + '</div>';
+  h += rows.slice(0, 40).map(pickCard).join('');
+  return h;
+}
+
+// ---------- Item ----------
+function vItem(key) {
+  let c = key[0] === 'i' ? null : Engine.byKey(key);
+  const id = key[0] === 'i' ? +key.slice(1) : c ? c.outs[0].id : +key.slice(1);
+  if (!c && key[0] === 'f') c = null;
+  const p0 = Engine.price(id), nm = c ? c.name : Engine.name(id), fav = S.favs.includes(c ? c.key : 'i' + id);
+  if (!UI.hist[id] && !UI.histErr[id]) Engine.history(id).then((d) => { UI.hist[id] = d; if (UI.route === 'item') render(); }).catch((e) => { UI.histErr[id] = e.message; if (UI.route === 'item') render(); });
+  let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">' + (p0 ? 'Prices ' + ago(p0.fresh) : '') + '</span>' +
+    '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
+  h += '<div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
+  if (!p0) return h + '<div class="err">No recent trades for this item in the live feed.</div>';
+  // price range + chart
+  const H = UI.hist[id], rk = ['r5', 'r60', 'r360', 'r1440'][UI.range], R = H ? H[rk] : null;
+  h += '<section class="card" aria-label="Price range"><div class="row"><h2>Real price range' + (c && c.kind === 'recipe' ? ': ' + esc(Engine.name(id)) : '') + '</h2><div class="seg in">' +
+    ['5m', '1h', '6h', '24h'].map((l, i) => '<button class="' + (UI.range === i ? 'on' : '') + '" data-act="range" data-i="' + i + '" style="min-height:32px;min-width:38px;font-size:.75rem">' + l + '</button>').join('') + '</div></div>';
+  if (UI.histErr[id]) h += '<div class="err">Price history did not load: ' + esc(UI.histErr[id]) + '</div>';
+  else if (!R) h += '<p class="note">Loading price history…</p>';
+  else {
+    h += chart(R.pts);
+    h += '<div style="display:flex;gap:14px;font-size:.75rem" class="soft"><span><span class="leg" style="background:var(--gold)"></span>Instant buy (what sellers get)</span><span><span class="leg" style="background:var(--blue)"></span>Instant sell</span></div>';
+    const rg = (x) => (x ? F(x.lo) + ' – ' + F(x.hi) : 'no trades');
+    const rec = c && c.kind === 'recipe';
+    h += '<div class="grid2"><div class="cell"><div class="k">' + (rec ? 'Sell fast for' : 'Realistic buy') + '</div><div class="v" style="color:#9CCBFF">' + rg(R.buy) + '</div><div class="xs mut">' + (rec ? 'Instant sale, lower price' : 'Offer <span class="num" style="color:var(--tx)">' + F(p0.buy) + '</span>') + '</div></div>' +
+      '<div class="cell"><div class="k">Realistic sell</div><div class="v" style="color:var(--gold2)">' + rg(R.sell) + '</div><div class="xs mut">List at <span class="num" style="color:var(--tx)">' + F(p0.sell) + '</span></div></div></div>' +
+      '<p class="note" style="margin:0">Based on ' + full((R.buy ? R.buy.n : 0) + (R.sell ? R.sell.n : 0)) + ' trades. The middle 70% of trades, so one odd trade is left out.</p>';
+  }
+  h += '</section>';
+  if (c) {
+    const p = Engine.plan(c, S.time, budget());
+    h += '<section class="card" aria-label="How long it takes"><div class="row"><h2>How long it takes</h2><span class="num gold" style="font-weight:700">~' + T(c.t1) + '</span></div>' +
+      '<div class="grid3" style="text-align:center"><div class="cell"><div class="k">Buy</div><div class="v m">~' + T(c.buyMin) + '</div></div><div class="cell"><div class="k">' + (c.kind === 'flip' ? 'Collect' : 'Make') + '</div><div class="v m">~' + T(Math.max(c.craftMin, 0.5)) + '</div></div><div class="cell"><div class="k">Sell</div><div class="v m">~' + T(c.sellMin) + '</div></div></div>' +
+      '<p class="m soft" style="margin:0;line-height:1.45">' + (p.amt > 0 ? 'In your <b style="color:var(--tx)">' + timeWords(S.time) + '</b> you can really do <b style="color:var(--tx)">' + p.amt + (c.limit ? ' of ' + c.limit : '') + '</b>. About ' + (c.rate >= 1 ? Math.round(c.rate) : c.rate.toFixed(1)) + ' sell each hour.' : 'This takes longer than your ' + timeWords(S.time) + '. Pick more time in Flips to see it.') + '</p>' +
+      '<p class="note" style="margin:0">From how many really traded in the last hours. You get about 1 in 4 of the trades at your price.</p></section>';
+    const amt = Math.max(1, p.amt);
+    h += '<section class="card" aria-label="Your profit"><h2>Your profit</h2>' +
+      '<div class="line"><span class="soft">Sell</span><span class="num">' + full(c.sell) + '</span></div>' +
+      '<div class="line"><span class="soft">GE tax (2%)</span><span class="num r">' + full(-c.tax) + '</span></div>' +
+      '<div class="line"><span class="soft">Buy' + (c.ins.length > 1 ? ' ' + c.ins.length + ' parts' : '') + '</span><span class="num r">' + full(-c.cost) + '</span></div>' +
+      '<div class="line tot"><span>Each</span><span class="num ' + (c.profit >= 0 ? 'g' : 'r') + '">' + (c.profit >= 0 ? '+' : '') + full(c.profit) + '</span></div>' +
+      '<div class="line tot" style="border:0;padding:0"><span>Doing ' + amt + '</span><span class="num ' + (c.profit >= 0 ? 'g' : 'r') + '">' + (c.profit >= 0 ? '+' : '') + full(c.profit * amt) + '</span></div>' +
+      '<div class="line s mut"><span>Break-even sell price</span><span class="num">' + full(Math.ceil((c.cost) / 0.98)) + '</span></div>' +
+      '<div class="line s mut"><span>Worst if stuck (sell parts back now)</span><span class="num r">' + full(-c.stuck * amt) + '</span></div>' +
+      '<div class="line s mut"><span>If you sell instantly instead</span><span class="num ' + (c.instantProfit >= 0 ? 'g' : 'r') + '">' + (c.instantProfit >= 0 ? '+' : '') + full(c.instantProfit) + ' each</span></div></section>';
+    h += '<section style="display:flex;flex-direction:column;gap:8px" aria-label="What to buy"><h2>What to buy</h2>' + c.ins.map((x) =>
+      '<a class="item" style="flex-direction:row;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px" href="#/item/i' + x.id + '"><div style="min-width:0"><div class="m" style="font-weight:600">' + esc(x.label) + '</div><div class="xs mut">Now ' + F(x.p.low) + ' – ' + F(x.p.high) + ' · ' + ago(x.p.fresh) + '</div></div><div class="num m" style="font-weight:600">' + full(x.cost) + '</div></a>').join('') +
+      (c.type === 'ge_set' ? '<p class="note" style="margin:0">Then talk to a Grand Exchange clerk, choose Sets, and put the pieces together.</p>' : '') + '</section>';
+  } else {
+    h += '<section class="card"><h2>Right now</h2><div class="grid2"><div class="cell"><div class="k">Instant buy</div><div class="v">' + full(p0.high) + '</div></div><div class="cell"><div class="k">Instant sell</div><div class="v">' + full(p0.low) + '</div></div></div>' +
+      '<div class="line s mut"><span>GE tax if sold at ' + F(p0.high) + '</span><span class="num">' + full(Engine.tax(p0.high)) + '</span></div>' +
+      '<div class="line s mut"><span>Margin after tax</span><span class="num ' + (p0.high - Engine.tax(p0.high) - p0.low > 0 ? 'g' : 'r') + '">' + full(p0.high - Engine.tax(p0.high) - p0.low) + '</span></div>' +
+      '<div class="line s mut"><span>Trades per hour</span><span class="num">' + F(p0.vol) + '</span></div></section>';
+  }
+  h += '<section style="display:flex;flex-direction:column;gap:8px"><h2>Check prices elsewhere</h2><div class="links">' +
+    '<a href="https://prices.runescape.wiki/osrs/item/' + id + '" target="_blank" rel="noopener">Wiki prices</a><a href="https://www.ge-tracker.com/item/' + id + '" target="_blank" rel="noopener">GE Tracker</a>' +
+    '<a href="https://secure.runescape.com/m=itemdb_oldschool/viewitem?obj=' + id + '" target="_blank" rel="noopener">Official GE</a><a href="https://oldschool.runescape.wiki/w/Special:Lookup?type=item&amp;id=' + id + '" target="_blank" rel="noopener">Wiki page</a></div></section>';
+  h += '<div class="btns"><button class="btn" data-act="placed" data-k="' + (c ? c.key : 'i' + id) + '">I placed ' + (c && c.ins.length > 1 ? 'the buy offers' : 'a buy offer') + '</button><button class="btn danger" style="flex:0 0 auto" data-act="hide" data-k="' + (c ? c.key : 'i' + id) + '">Hide</button></div>';
+  return h;
+}
+function chart(pts) {
+  const v = pts.filter((x) => x.avgHighPrice || x.avgLowPrice);
+  if (v.length < 2) return '<p class="note">Too few trades in this window for a chart. Try 6h or 24h.</p>';
+  const all = []; v.forEach((x) => { if (x.avgHighPrice) all.push(x.avgHighPrice); if (x.avgLowPrice) all.push(x.avgLowPrice); });
+  const mn = Math.min(...all), mx = Math.max(...all), sp = mx - mn || 1, t0 = v[0].timestamp, t1 = v[v.length - 1].timestamp, ts = t1 - t0 || 1, W = 320, Hh = 120;
+  const line = (f) => v.filter((x) => x[f]).map((x) => ((x.timestamp - t0) / ts * W).toFixed(1) + ',' + (Hh - 8 - (x[f] - mn) / sp * (Hh - 16)).toFixed(1)).join(' ');
+  return '<svg class="chart" viewBox="0 0 ' + W + ' ' + Hh + '" height="' + Hh + '" role="img" aria-label="Price chart"><line x1="0" y1="8" x2="' + W + '" y2="8" stroke="#2E261D" stroke-dasharray="3 4"/><line x1="0" y1="' + (Hh - 8) + '" x2="' + W + '" y2="' + (Hh - 8) + '" stroke="#2E261D" stroke-dasharray="3 4"/>' +
+    '<polyline points="' + line('avgHighPrice') + '" fill="none" stroke="#E2B04A" stroke-width="2" stroke-linejoin="round"/><polyline points="' + line('avgLowPrice') + '" fill="none" stroke="#7CB8FF" stroke-width="2" stroke-linejoin="round"/>' +
+    '<text x="2" y="20" fill="#9A8E78" font-size="10">' + F(mx) + '</text><text x="2" y="' + (Hh - 12) + '" fill="#9A8E78" font-size="10">' + F(mn) + '</text></svg>';
+}
+
+// ---------- Trades ----------
+function vTrades() {
+  const st = Sync.cached(), s = stats(0);
+  let h = '<div class="top"><h1>Trades</h1><button class="btn small" data-act="add">' + (UI.add ? 'Close' : '+ Add trade') + '</button></div>';
+  if (!S.topic) return h + noTopicCard('Your trade list');
+  h += '<div class="grid3"><div class="card" style="padding:9px 10px;gap:2px"><div class="xs mut">Profit today</div><div class="num ' + (s && s.p < 0 ? 'r' : 'g') + '" style="font-weight:700">' + (s ? FS(s.p) : '–') + '</div></div>' +
+    '<div class="card" style="padding:9px 10px;gap:2px"><div class="xs mut">GE tax paid</div><div class="num" style="font-weight:700">' + (s ? F(s.tx) : '–') + '</div></div>' +
+    '<div class="card" style="padding:9px 10px;gap:2px"><div class="xs mut">Sales</div><div class="num" style="font-weight:700">' + (s ? s.n : '–') + '</div></div></div>';
+  if (UI.add) h += addForm();
+  if (!st) return h + '<div class="empty">' + (Sync.error ? 'Could not reach your channel: ' + esc(Sync.error) : 'Waiting for the first update from your PC watcher. It sends one every few minutes.') + '</div>';
+  const open = st.open || [], recent = st.recent || [];
+  h += '<div class="seg" role="tablist"><button role="tab" class="' + (UI.tradesTab === 'open' ? 'on' : '') + '" data-act="ttab" data-v="open">Open (' + open.length + ')</button><button role="tab" class="' + (UI.tradesTab === 'closed' ? 'on' : '') + '" data-act="ttab" data-v="closed">Recent sales</button></div>';
+  const now = Date.now() / 1000;
+  if (UI.tradesTab === 'open') {
+    if (!open.length) h += '<div class="empty">No open offers. Add one with + Add trade, or trade in RuneLite.</div>';
+    h += open.map((o) => {
+      const p = Engine.price(o.it), mins = (now - o.t) / 60, buy = o.s === 'b';
+      let status = 'Placed ' + T(mins) + ' ago';
+      if (p) {
+        if (buy) status += o.p >= p.low ? ' · should fill soon (sellers at ' + F(p.low) + ')' : ' · below the market, sellers want ' + F(p.low) + '+';
+        else status += o.p <= p.high ? ' · should sell soon (buyers pay ' + F(p.high) + ')' : ' · above the market, buyers pay ' + F(p.high);
+      }
+      return '<div class="item"><div class="row top-al"><div><div class="xs" style="font-weight:700;letter-spacing:.5px;color:' + (buy ? 'var(--blue)' : 'var(--gold)') + '">' + (buy ? 'BUYING' : 'SELLING') + ' · #' + o.i + '</div><div class="nm">' + esc(o.n) + '</div></div>' +
+        '<div style="text-align:right"><div class="num" style="font-weight:600">' + full(o.p) + '</div><div class="xs mut">' + o.q + ' wanted</div></div></div>' +
+        '<div class="row s soft"><span>' + esc(status) + '</span><span class="tag" style="flex:none">' + (o.src === 'dink' ? 'RuneLite: exact' : 'Price watch') + '</span></div>' +
+        '<div class="btns"><button class="btn ghost small" data-act="done" data-i="' + o.i + '">It filled</button><button class="btn danger small" data-act="cancel" data-i="' + o.i + '">Cancel</button></div></div>';
+    }).join('');
+  } else {
+    if (!recent.length) h += '<div class="empty">No sales yet.</div>';
+    h += recent.map((c) => '<div class="item" style="flex-direction:row;justify-content:space-between;align-items:center"><div style="min-width:0"><div class="nm">' + esc(c.n) + '</div><div class="s mut">Sold ' + c.q + ' at ' + F(c.p) + ' · tax ' + F(c.tx) + (c.e ? ' · likely' : '') + '</div></div>' +
+      '<div style="text-align:right;flex:none"><div class="num ' + (c.pr == null ? '' : c.pr >= 0 ? 'g' : 'r') + '" style="font-weight:700">' + (c.pr == null ? 'cost?' : FS(c.pr)) + '</div><div class="xs mut">' + hhmm(c.t) + '</div></div></div>').join('');
+    if (recent.some((c) => c.pr == null)) h += '<p class="note">"cost?" means the watcher does not know what you paid. Send what you hold with + Add trade (I already own it) to count profit next time.</p>';
+  }
+  const slots = S.members ? 8 : 3, used = open.length;
+  h += '<section class="card" aria-label="GE slots"><div class="row"><h2>GE slots</h2><span class="num s soft">' + used + ' of ' + slots + ' in use</span></div><div style="display:grid;grid-template-columns:repeat(' + slots + ',1fr);gap:5px">' +
+    Array.from({ length: slots }, (_, i) => '<span style="height:10px;border-radius:3px;background:' + (i < used ? (open[i].s === 'b' ? 'var(--blue)' : 'var(--gold)') : 'var(--line2)') + '"></span>').join('') + '</div></section>';
+  const buys = {}; for (const b of st.buys || []) { const k = b.it; if (!buys[k]) buys[k] = { n: b.n, q: 0, t: b.t, it: k }; buys[k].q += b.q; buys[k].t = Math.min(buys[k].t, b.t); }
+  const bl = Object.values(buys);
+  if (bl.length) h += '<section class="card" aria-label="Buy limits"><h2>Buy limits (reset 4 hours after buying)</h2>' + bl.map((b) => { const lim = Engine.limit(b.it), left = (b.t + 14400 - now) / 60; return '<div class="set"><div><div class="t">' + esc(b.n) + '</div><div class="d">' + b.q + (lim ? ' of ' + lim : '') + ' used' + (lim ? ' · ' + Math.max(0, lim - b.q) + ' left now' : '') + '</div></div><div style="text-align:right"><div class="num m b" style="font-weight:600">' + (left > 0 ? 'in ' + T(left) : 'ready') + '</div><div class="xs mut">at ' + hhmm(b.t + 14400) + '</div></div></div>'; }).join('') + '</section>';
+  if ((st.hold || []).length) h += '<section class="card" aria-label="What you hold"><h2>What you hold</h2>' + st.hold.map((x) => '<div class="set"><div class="t">' + esc(x.n) + '</div><div class="num m soft">' + x.q + ' · avg ' + F(x.c) + '</div></div>').join('') + '</section>';
+  h += '<p class="note" style="text-align:center">Updated ' + (st.at ? ago(now - st.at) : '–') + ' from your PC. RuneLite trades are exact; phone trades are watched against live prices and marked "likely" until you collect.</p>';
+  return h;
+}
+function addForm() {
+  const a = UI.add || {}, p = a.id ? Engine.price(a.id) : null;
+  let h = '<form class="card hero" data-form="trade" aria-label="Add a trade" onsubmit="return false">' +
+    '<div class="seg in"><button type="button" class="' + (UI.side === 'b' ? 'on' : '') + '" data-act="side" data-v="b">I\'m buying</button><button type="button" class="' + (UI.side === 's' ? 'on' : '') + '" data-act="side" data-v="s">I\'m selling</button><button type="button" class="' + (UI.side === 'h' ? 'on' : '') + '" data-act="side" data-v="h">I own it</button></div>' +
+    '<label class="lbl">Item<input class="inp" data-additem placeholder="e.g. masori mask" value="' + esc(a.name || '') + '" autocomplete="off"></label><div id="addsug"></div>' +
+    '<div class="grid2"><label class="lbl">How many<input class="inp" data-addq inputmode="numeric" value="' + (a.q || 1) + '"></label><label class="lbl">' + (UI.side === 'h' ? 'Paid each' : 'Price each') + '<input class="inp" data-addp placeholder="13.9m" value="' + (a.price ? full(a.price) : '') + '"></label></div>';
+  if (p) h += '<p class="s mut" style="margin:0">Market now: sellers at <span class="num" style="color:var(--tx)">' + F(p.low) + '</span>, buyers pay <span class="num" style="color:var(--tx)">' + F(p.high) + '</span> · ' + ago(p.fresh) + '</p>';
+  if (a.parts && a.parts.length > 1) h += '<div class="chips">' + a.parts.map((x, i) => '<button type="button" class="chip ' + (x.id === a.id ? 'on' : '') + '" data-act="part" data-i="' + i + '">' + esc(x.label) + '</button>').join('') + '</div><p class="note" style="margin:0">Add one offer per part. Tap a part to fill it in.</p>';
+  h += '<button type="button" class="btn" data-act="sendTrade">' + (UI.side === 'h' ? 'Save what I own' : 'Watch this offer') + '</button></form>';
+  return h;
+}
+
+// ---------- Settings ----------
+function vSettings() {
+  const st = Sync.cached(), standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+  const steps = [
+    { ok: standalone || S.done.home, t: 'Add to Home Screen', s: standalone ? 'Done' : 'Open in Safari to do this', how: ['Open this page in Safari', 'Tap Share, then Add to Home Screen', 'Open GP Edge from the new icon'], btn: 'home' },
+    { ok: !!S.done.ntfy, t: 'Alerts on your phone', s: S.done.ntfy ? 'Done' : 'Alerts come through the free ntfy app', how: ['Install ntfy from the App Store', 'Tap +, add your channel, allow notifications', 'Bought, sold and stuck alerts then ring even when GP Edge is closed'], btn: 'ntfy' },
+    { ok: !!(S.topic && st), t: 'Phone chat channel', s: S.topic ? (st ? 'Connected · last update ' + ago(Date.now() / 1000 - st.at) : 'Added, waiting for your PC') : 'Not added yet', how: ['Type your channel name below (the same one as in the ntfy app)', 'GP Edge then shows your trades and profit', 'Your channel name stays only on this phone'] },
+    { ok: !!(st && (st.open || []).concat(st.recent || []).some((x) => x.src === 'dink' || x.e === false)), t: 'RuneLite exact trades', s: 'Dink sends your GE trades to the PC watcher', how: ['RuneLite, Dink settings, Grand Exchange', 'Set Min Value to 0', 'Webhook box: http://localhost:8765/dink'] },
+    { ok: !!S.done.win, t: 'Start with Windows', s: S.done.win ? 'Done' : 'Alerts stop if the PC restarts until this is on', how: ['Ask Claude to turn on autostart for the watcher', 'It then starts by itself, hidden'], btn: 'win' }
+  ];
+  const nDone = steps.filter((x) => x.ok).length;
+  let h = '<h1>Settings</h1><section class="card" aria-label="Setup helper"><div class="row"><h2>Setup helper</h2><span class="num s gold">' + nDone + ' of ' + steps.length + ' done</span></div><div class="prog"><span style="width:' + (nDone / steps.length * 100) + '%;background:var(--gold)"></span></div>' +
+    steps.map((x, i) => '<div class="step"><button data-act="step" data-i="' + i + '" aria-expanded="' + (UI.openStep === i) + '"><span class="badge ' + (x.ok ? 'ok' : '') + '">' + (x.ok ? '✓' : i + 1) + '</span><span style="flex:1;min-width:0"><span style="display:block;font-size:.87rem;font-weight:600">' + x.t + '</span><span style="display:block;font-size:.75rem;color:' + (x.ok ? 'var(--green2)' : 'var(--gold2)') + '">' + esc(x.s) + '</span></span>' + ICON.chev(UI.openStep === i) + '</button>' +
+      (UI.openStep === i ? '<ol>' + x.how.map((y) => '<li>' + esc(y) + '</li>').join('') + '</ol>' + (x.btn && !x.ok ? '<button class="btn ghost small" style="margin-left:38px" data-act="markdone" data-v="' + x.btn + '">I did this</button>' : '') : '') + '</div>').join('') +
+    '<label class="lbl" style="margin-top:4px">Phone chat channel<input class="inp" data-set="topic" value="' + esc(S.topic) + '" placeholder="gp-..." autocapitalize="off" autocorrect="off" spellcheck="false"></label>' +
+    '<button class="btn ghost small" data-act="testSync">Test the connection</button></section>';
+  const inp = (label, key, val, ph) => '<label class="lbl">' + label + '<input class="inp" data-gp="' + key + '" value="' + val + '" placeholder="' + ph + '" inputmode="decimal"></label>';
+  const chips = (label, items, cur, key) => '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">' + label + '</span><div class="chips">' + items.map(([v, l]) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-act="setv" data-k="' + key + '" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
+  const sw = (key, on, t, d, grp) => '<div class="set"><div><div class="t">' + t + '</div><div class="d">' + d + '</div></div><button class="sw" role="switch" aria-checked="' + on + '" aria-label="' + esc(t) + '" data-act="toggle" data-k="' + key + '"' + (grp ? ' data-g="' + grp + '"' : '') + '></button></div>';
+  h += '<section class="card" aria-label="How I trade"><h2>How I trade</h2><div class="grid3">' + inp('Min profit', 'minProfit', short(S.minProfit), '100k') + inp('Max loss', 'maxLoss', S.maxLoss >= 1e15 ? 'any' : short(S.maxLoss), '5m') + inp('Budget', 'budget', short(S.budget), '200m') + '</div>' +
+    '<div class="grid2">' + inp('My GP stack now', 'stack', S.stack ? short(Math.round(money().stack)) : '', '200m') + inp('Keep aside, never trade', 'keep', S.keep ? short(S.keep) : '', '10m') + '</div>' +
+    '<p class="note" style="margin:0">Type 200k, 2m or 1.5b. Your stack updates itself after each sale; picks use the smaller of your budget and your free GP.</p>' +
+    chips('Time I usually have per trade', TIMES.filter((t) => t[0] >= 30), S.time, 'time') +
+    chips('Hide items that trade slower than', [[0, 'Any'], [10, '10/hr'], [50, '50/hr'], [200, '200/hr']], S.minVol, 'minVol') +
+    '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Account</span><div class="seg in"><button class="' + (S.members ? 'on' : '') + '" data-act="setv" data-k="members" data-v="1">Members (8 slots)</button><button class="' + (!S.members ? 'on' : '') + '" data-act="setv" data-k="members" data-v="0">Free (3 slots)</button></div></div>' +
+    sw('onlySafe', S.onlySafe, 'Only safe flips', 'Hide trades that lose money if you sell instantly') +
+    sw('skipTax', S.skipTax, 'Skip tax-heavy items', 'Hide items where the GE tax is bigger than your profit') + '</section>';
+  h += '<section class="card" aria-label="Alerts" style="gap:0"><h2 style="margin-bottom:4px">Alerts (sent by your PC to the ntfy app)</h2>' +
+    sw('fill', S.alerts.fill, 'Bought or sold', 'With price, tax and profit or loss', 'alerts') +
+    sw('slow', S.alerts.slow, 'Offer not filling', 'After 15 min, with a price that fills now', 'alerts') +
+    sw('limit', S.alerts.limit, 'Buy limit reset', 'When you can buy an item again', 'alerts') +
+    sw('stuck', S.alerts.stuck, 'Stuck guard', 'When finishing a set would lose money', 'alerts') +
+    sw('daily', S.alerts.daily, 'Daily summary', 'Profit, tax and best item of the day', 'alerts') +
+    '<label class="set" style="font-size:.87rem;font-weight:600">Daily summary time<input class="inp" type="time" data-set="summaryAt" value="' + S.summaryAt + '" style="width:auto"></label></section>';
+  const q = S.quiet, nd = q.days.length;
+  h += '<section class="card" aria-label="Quiet hours"><div class="row"><div><h2>Quiet hours</h2><div class="s mut">' + (q.on ? 'On · ' + q.from + ' to ' + q.to + (nd === 7 ? ', every day' : ', ' + nd + ' days a week') : 'Off · alerts any time') + '</div></div>' +
+    '<button class="sw" role="switch" aria-checked="' + q.on + '" aria-label="Quiet hours" data-act="toggle" data-k="on" data-g="quiet"></button></div>';
+  if (q.on) {
+    h += '<div class="grid2"><label class="lbl">From<input class="inp" type="time" data-quiet="from" value="' + q.from + '"></label><label class="lbl">To<input class="inp" type="time" data-quiet="to" value="' + q.to + '"></label></div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">On these days</span><div class="days">' + ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((l, i) => '<button class="' + (q.days.includes(String(i)) ? 'on' : '') + '" data-act="day" data-i="' + i + '" aria-pressed="' + q.days.includes(String(i)) + '" aria-label="' + ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][i] + '">' + l + '</button>').join('') + '</div></div>' +
+      sw('let', q.let, 'Let sales through anyway', 'Bought and sold alerts still ring', 'quiet') +
+      '<p class="note" style="margin:0">Other alerts still arrive during quiet hours, but silently.</p>';
+  }
+  h += '</section>';
+  h += '<section class="card" aria-label="Display"><h2>Display</h2>' +
+    chips('Numbers', [['short', '2.34m'], ['full', '2,340,000']], S.numFmt, 'numFmt') +
+    chips('Profit shows as', [['num', 'Numbers'], ['graph', 'Graph']], S.view, 'view') +
+    chips('Text size', [['s', 'Small'], ['m', 'Normal'], ['l', 'Large']], S.size, 'size') +
+    chips('Theme', [['dark', 'Dark'], ['black', 'Pure black']], S.theme, 'theme') + '</section>';
+  h += '<section class="card" aria-label="My data"><h2>My data</h2>' +
+    '<div class="set"><div><div class="t">Export my sales</div><div class="d">Spreadsheet file (CSV) of recent sales and daily totals</div></div><button class="btn ghost small" data-act="export">Export</button></div>' +
+    '<div class="set"><div><div class="t">Hidden items (' + S.hidden.length + ')</div><div class="d">' + (S.hidden.length ? S.hidden.map((k) => esc((Engine.byKey(k) || { name: Engine.name(+k.slice(1)) }).name)).join(', ') : 'Items you hid never show in picks') + '</div></div>' + (S.hidden.length ? '<button class="btn ghost small" data-act="unhide">Show all</button>' : '') + '</div>' +
+    '<p class="note" style="margin:0">Prices: OSRS Wiki live feed (checked every minute while open). Realistic prices use the last hour of trades. Prices older than 20 min are left out of picks. Fan-made, not made or endorsed by Jagex.</p></section>';
+  return h;
+}
+
+// ---------- router + render ----------
+function render() {
+  const v = $('#view');
+  const fn = { now: vNow, flips: vFlips, item: () => vItem(UI.arg), trades: vTrades, settings: vSettings }[UI.route] || vNow;
+  try { v.innerHTML = fn(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
+  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (UI.route === 'item' ? '' : UI.route)));
+  if (UI.route === 'flips' && UI.q) showSug();
+}
+function route() {
+  const h = location.hash.replace(/^#\/?/, '') || 'now';
+  const [r, arg] = h.split('/');
+  const changed = r !== UI.route || arg !== UI.arg;
+  UI.route = r; UI.arg = arg || '';
+  render();
+  if (changed) window.scrollTo(0, 0);
+}
+function showSug() {
+  const box = $('#sug'); if (!box) return;
+  const res = Engine.search(UI.q, 8);
+  box.innerHTML = res.length ? '<div class="sug">' + res.map((r) => '<button data-act="goItem" data-id="' + r.id + '">' + esc(r.name) + '</button>').join('') + '</div>' : (UI.q.length >= 2 ? '<p class="note">No item found.</p>' : '');
+}
+function showAddSug(q) {
+  const box = $('#addsug'); if (!box) return;
+  const res = Engine.search(q, 6);
+  box.innerHTML = res.length && !(UI.add && UI.add.name === q) ? '<div class="sug">' + res.map((r) => '<button type="button" data-act="addPick" data-id="' + r.id + '">' + esc(r.name) + '</button>').join('') + '</div>' : '';
+}
+
+// ---------- actions ----------
+// Changes for the PC watcher wait in the "Send to PC" bar. One tap copies them all and opens your
+// GP chat; you paste and send. A newer change of the same setting replaces the older one.
+function cmdKey(line) { const m = line.match(/^(set (?:alert \w+|quiet|summary|minprofit|maxloss|budget))/); return m ? m[1] : null; }
+function sendCmd(line, okMsg, now) {
+  if (!S.topic) { toast('Add your phone chat channel in Settings first.'); return; }
+  const k = cmdKey(line);
+  S.pending = (S.pending || []).filter((x) => !k || cmdKey(x) !== k).concat([line]); save();
+  if (now) ACT.sendPending(); else { drawPending(); if (okMsg) toast(okMsg); }
+}
+function drawPending() {
+  let bar = $('#pending'); const n = (S.pending || []).length;
+  if (!n) { if (bar) bar.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'pending'; document.getElementById('app').appendChild(bar); }
+  bar.innerHTML = '<span><b>' + n + '</b> change' + (n > 1 ? 's' : '') + ' for your PC</span><button class="btn small" data-act="sendPending">Send to PC</button><button class="back" data-act="clearPending" aria-label="Discard changes" style="width:38px;height:38px;color:var(--mut)">✕</button>';
+}
+const watcherSet = {
+  minProfit: () => 'set minprofit ' + Math.round(S.minProfit), maxLoss: () => 'set maxloss ' + Math.round(Math.min(S.maxLoss, 1e13)), budget: () => 'set budget ' + Math.round(S.budget)
+};
+function pushQuiet() { const q = S.quiet; if (S.topic) sendCmd('set quiet ' + (q.on ? 'on' : 'off') + ' ' + q.from + '-' + q.to + ' days ' + (q.days || '0') + ' let ' + (q.let ? 'on' : 'off')); }
+function startAdd(key) {
+  let parts = [];
+  if (key[0] === 'i') parts = [{ id: +key.slice(1), label: Engine.name(+key.slice(1)), q: 1, price: (Engine.price(+key.slice(1)) || {}).buy }];
+  else {
+    const c = Engine.byKey(key); if (!c) return;
+    const amt = Math.max(1, Engine.plan(c, S.time, budget()).amt);
+    parts = c.ins.map((x) => ({ id: x.id, label: Engine.name(x.id), q: Math.max(1, Math.round(x.qty * amt)), price: Math.round(x.p.buy) }));
+  }
+  const f = parts[0];
+  UI.add = { id: f.id, name: f.label, q: f.q, price: f.price, parts }; UI.side = 'b';
+  location.hash = '#/trades'; render();
+}
+const ACT = {
+  refresh: async () => { toast('Updating prices…'); await refreshPrices(true); },
+  picker: () => { UI.picker = !UI.picker; render(); },
+  period: (el) => { UI.period = +el.dataset.i; UI.picker = UI.period === 4; render(); },
+  view: (el) => { S.view = el.dataset.v; save(); render(); },
+  editStack: () => { UI.editStack = !UI.editStack; render(); if (UI.editStack) { const i = $('[data-act-change=stack]'); if (i) i.focus(); } },
+  placed: (el) => startAdd(el.dataset.k),
+  tab: (el) => { UI.tab = el.dataset.v; render(); },
+  time: (el) => { S.time = +el.dataset.v; save(); render(); },
+  minp: (el) => { S.minProfit = +el.dataset.v; save(); render(); },
+  maxl: (el) => { S.maxLoss = +el.dataset.v; save(); render(); },
+  sort: (el) => { S.sort = +el.dataset.v; save(); render(); },
+  back: () => { if (history.length > 1) history.back(); else location.hash = '#/flips'; },
+  fav: (el) => { const k = el.dataset.k, i = S.favs.indexOf(k); if (i >= 0) S.favs.splice(i, 1); else S.favs.push(k); save(); render(); toast(i >= 0 ? 'Removed from favourites' : 'Added to favourites'); },
+  hide: (el) => { const k = el.dataset.k; if (!S.hidden.includes(k)) S.hidden.push(k); save(); toast('Hidden. Show it again in Settings, My data.'); ACT.back(); },
+  range: (el) => { UI.range = +el.dataset.i; render(); },
+  goItem: (el) => { location.hash = '#/item/i' + el.dataset.id; },
+  add: () => { UI.add = UI.add ? null : { q: 1 }; render(); },
+  side: (el) => { UI.side = el.dataset.v; readAdd(); render(); },
+  part: (el) => { const p = UI.add.parts[+el.dataset.i]; Object.assign(UI.add, { id: p.id, name: p.label, q: p.q, price: p.price }); render(); },
+  addPick: (el) => { readAdd(); const id = +el.dataset.id, p = Engine.price(id); Object.assign(UI.add, { id, name: Engine.name(id), price: UI.add.price || (p ? Math.round(UI.side === 's' ? p.sell : p.buy) : 0) }); render(); },
+  sendTrade: () => {
+    readAdd(); const a = UI.add;
+    if (!a.name) return toast('Pick an item first.');
+    if (!a.price) return toast('Type a price, like 13.9m.');
+    const verb = { b: 'b', s: 's', h: 'have' }[UI.side];
+    sendCmd(verb + ' ' + a.name + ' x' + Math.max(1, a.q) + ' ' + Math.round(a.price), 'Added. Tap Send to PC when you are done adding.');
+    if (a.parts && a.parts.length > 1) { const i = a.parts.findIndex((x) => x.id === a.id), nx = a.parts[i + 1]; if (nx) { Object.assign(a, { id: nx.id, name: nx.label, q: nx.q, price: nx.price }); render(); return; } }
+    UI.add = null; render();
+  },
+  ttab: (el) => { UI.tradesTab = el.dataset.v; render(); },
+  done: (el) => { const i = el.dataset.i, o = (Sync.cached().open || []).find((x) => String(x.i) === i); const v = prompt('It filled at what price each?', o ? short(o.p) : ''); if (v === null) return; const p = parseGp(v); sendCmd('done ' + i + (p ? ' ' + p : ''), null, true); },
+  cancel: (el) => { if (confirm('Stop watching offer #' + el.dataset.i + '? (Cancel it in the game too.)')) sendCmd('cancel ' + el.dataset.i, null, true); },
+  step: (el) => { const i = +el.dataset.i; UI.openStep = UI.openStep === i ? -1 : i; render(); },
+  markdone: (el) => { S.done[el.dataset.v] = true; save(); render(); },
+  testSync: async () => { if (!S.topic) return toast('Type your channel name first.'); toast('Checking…'); await Sync.refresh(S.topic); toast(Sync.state ? 'Connected. Last update ' + ago(Date.now() / 1000 - Sync.state.at) : Sync.error ? 'Could not connect: ' + Sync.error : 'Reached ntfy, but no update from your PC yet. Is the watcher running?'); render(); },
+  setv: (el) => {
+    const k = el.dataset.k; let v = el.dataset.v;
+    if (k === 'members') v = v === '1'; else if (['time', 'minVol'].includes(k)) v = +v;
+    S[k] = v; save(); render();
+  },
+  toggle: (el) => {
+    const k = el.dataset.k, g = el.dataset.g;
+    if (g === 'alerts') { S.alerts[k] = !S.alerts[k]; save(); render(); if (S.topic) sendCmd('set alert ' + k + ' ' + (S.alerts[k] ? 'on' : 'off')); return; }
+    if (g === 'quiet') { S.quiet[k] = !S.quiet[k]; save(); render(); pushQuiet(); return; }
+    S[k] = !S[k]; save(); render();
+  },
+  day: (el) => { const i = el.dataset.i, d = S.quiet.days; S.quiet.days = d.includes(i) ? d.replace(i, '') : (d + i).split('').sort().join(''); save(); render(); pushQuiet(); },
+  export: () => {
+    const st = Sync.cached(); if (!st) return toast('Nothing to export yet.');
+    const rows = [['type', 'date', 'item', 'qty', 'price', 'tax', 'profit']];
+    for (const c of st.recent || []) rows.push(['sale', new Date(c.t * 1000).toISOString(), c.n, c.q, c.p, c.tx, c.pr == null ? '' : c.pr]);
+    for (const k of Object.keys(st.days || {}).sort()) rows.push(['day total', k, '', st.days[k][2], '', st.days[k][1], st.days[k][0]]);
+    for (const k of Object.keys(st.months || {}).sort()) rows.push(['month total', k, '', st.months[k][2], '', st.months[k][1], st.months[k][0]]);
+    const csv = rows.map((r) => r.map((x) => '"' + String(x).replace(/"/g, '""') + '"').join(',')).join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = 'gp-edge-sales-' + today() + '.csv'; a.click();
+  },
+  unhide: () => { S.hidden = []; save(); render(); },
+  sendPending: () => {
+    const lines = S.pending || []; if (!lines.length) return;
+    const text = lines.join('\n');
+    const done = () => { S.pending = []; save(); drawPending(); setTimeout(() => refreshSync(true), 40000); };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).catch(() => {});
+    window.open(Sync.chatUrl(S.topic), '_blank', 'noopener');
+    toast('Copied. In your GP chat: tap the message box, Paste, Send.');
+    done();
+  },
+  clearPending: () => { if (confirm('Discard the changes waiting for your PC?')) { S.pending = []; save(); drawPending(); } }
+};
+function readAdd() {
+  if (!UI.add) return;
+  const n = $('[data-additem]'), q = $('[data-addq]'), p = $('[data-addp]');
+  if (n) { if (n.value !== UI.add.name) { UI.add.name = n.value; const hit = Engine.search(n.value, 1)[0]; UI.add.id = hit && hit.name.toLowerCase() === n.value.trim().toLowerCase() ? hit.id : UI.add.id; } }
+  if (q) UI.add.q = parseInt(q.value, 10) || 1;
+  if (p) UI.add.price = parseGp(p.value) || 0;
+}
+document.addEventListener('click', (e) => {
+  const el = e.target.closest('[data-act]'); if (!el || !ACT[el.dataset.act]) return;
+  e.preventDefault(); ACT[el.dataset.act](el);
+});
+document.addEventListener('input', (e) => {
+  const t = e.target;
+  if (t.matches('[data-search]')) { UI.q = t.value; showSug(); }
+  if (t.matches('[data-additem]')) showAddSug(t.value);
+});
+document.addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.matches('[data-ui]')) { UI[t.dataset.ui] = t.value; render(); }
+  if (t.matches('[data-act-change=stack]')) { const v = parseGp(t.value); if (v != null) { S.stack = v; S.stackAt = Date.now(); save(); UI.editStack = false; render(); toast('GP stack saved.'); } else toast('Type it like 250m or 1.2b.'); }
+  if (t.matches('[data-gp]')) {
+    const k = t.dataset.gp, raw = t.value.trim().toLowerCase();
+    const v = k === 'maxLoss' && (raw === 'any' || raw === '') ? 1e15 : parseGp(raw);
+    if (v == null && !(k === 'stack' || k === 'keep')) { toast('Type it like 200k, 2m or 1.5b.'); return; }
+    if (k === 'stack') { S.stack = v || 0; S.stackAt = Date.now(); } else S[k] = v || 0;
+    save(); if (watcherSet[k] && S.topic) sendCmd(watcherSet[k]()); toast('Saved.');
+  }
+  if (t.matches('[data-set]')) {
+    const k = t.dataset.set; S[k] = t.value.trim(); save();
+    if (k === 'topic') { refreshSync(true); toast('Channel saved.'); }
+    if (k === 'summaryAt' && S.topic) sendCmd('set summary ' + S.summaryAt);
+  }
+  if (t.matches('[data-quiet]')) { S.quiet[t.dataset.quiet] = t.value; save(); render(); pushQuiet(); }
+});
+window.addEventListener('hashchange', route);
+
+// ---------- live updates ----------
+const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'SELECT'); };
+async function refreshPrices(force) {
+  try {
+    await Engine.refreshLatest();
+    if (force || Date.now() - Engine.st.at.vol > 6e5) await Engine.refreshVolumes();
+  } catch (e) { if (force) toast('Price feed did not answer. Trying again soon.'); }
+  if (!typing()) render();
+}
+async function refreshSync(force) {
+  if (!S.topic) return;
+  const before = Sync.state && Sync.state.at;
+  await Sync.refresh(S.topic);
+  const st = Sync.state;
+  if (st && st.reply && st.reply.t > UI.lastReply && UI.lastReply) toast(st.reply.msg.slice(0, 160));
+  if (st && st.reply) UI.lastReply = st.reply.t;
+  if ((force || (st && st.at !== before)) && !typing()) render();
+}
+setInterval(() => { if (!document.hidden) refreshPrices(false); }, 60000);
+setInterval(() => { if (!document.hidden) refreshSync(false); }, 45000);
+setInterval(() => { if (!document.hidden && !typing()) { const l = $('.live'); if (l) l.outerHTML = liveLine(); } }, 15000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshPrices(false); refreshSync(false); } });
+
+(async function start() {
+  applyLook();
+  Sync.cached();
+  drawPending();
+  try { await Engine.init(); }
+  catch (e) { $('#view').innerHTML = '<div class="err">Could not load live prices: ' + esc(e.message) + '. Check your internet and reopen the app.</div>'; return; }
+  route();
+  refreshSync(true);
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
