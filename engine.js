@@ -79,8 +79,9 @@ const Engine = (() => {
 
   // A recipe: buy the inputs, make or combine, sell the outputs. All numbers are per one recipe.
   function calcRecipe(r, idx) {
+    if (r.off) return null;   // not possible in the game (kept so saved keys stay the same)
     const ins = [], outs = [];
-    let cost = 0, costHigh = 0, stuck = 0, buyRate = Infinity, lim = Infinity, maxAge = 0, buyMin = 0;
+    let cost = 0, costHigh = 0, stuck = 0, buyRate = Infinity, lim = Infinity, maxAge = 0, buyMin = 0, runeCost = 0;
     for (const [what, q] of r.in) {
       let p, k, id, label;
       if (typeof what === 'string') {
@@ -100,7 +101,8 @@ const Engine = (() => {
         buyMin = Math.max(buyMin, sideMin(rate));
       }
       const l = limit(id); if (l) lim = Math.min(lim, Math.floor(l / k));
-      ins.push({ id, label, qty: k, unit: p.buy, cost: c, p });
+      if (isRune(id)) runeCost += c;
+      ins.push({ id, label, qty: k, unit: p.buy, cost: c, p, rune: isRune(id), comp: typeof what === 'string' ? what : null, compQty: typeof what === 'string' ? q : 0 });
     }
     let sell = 0, taxE = 0, instant = 0, sellRate = Infinity, sellMin = 0;
     for (const [id, q] of r.out) {
@@ -111,11 +113,15 @@ const Engine = (() => {
       sellRate = Math.min(sellRate, rate); sellMin = Math.max(sellMin, sideMin(rate));
       outs.push({ id, label: name(id) + (q !== 1 ? ' x' + q : ''), qty: q, unit: p.sell, tax: tax(p.sell), p });
     }
-    const craftMin = r.k > 0 ? r.k * 0.6 / 10 / 60 : 1 / 60 * 30;
+    if (r.fee) { cost += r.fee; costHigh += r.fee; }   // GP paid to an NPC (e.g. Voidwaker 500k)
+    // skilling: minutes of play per item made (game tick = 0.6s; tk ticks per action, pa items per action)
+    const tk = r.tk || r.k, pa = r.pa || 10, playEach = r.k > 0 ? tk * 0.6 / pa / 60 : 0;
+    const craftMin = r.k > 0 ? playEach : 0.5;
     const rate = Math.min(buyRate, sellRate);
     const profit = sell - taxE - cost;
     return {
-      key: 'r' + idx, kind: 'recipe', type: r.t, name: r.n, ammo: r.k > 0, ins, outs,
+      key: 'r' + idx, idx, kind: 'recipe', cat: r.k > 0 ? 'skilling' : 'combine', type: r.t, name: r.n, ammo: r.k > 0, ins, outs, runeCost,
+      finishNow: sell - taxE - costHigh, fee: r.fee || 0, playEach, req: r.lv || '', how: r.hw || '', act: r.k,
       cost, costHigh, sell, tax: taxE, profit, instantProfit: instant - cost, stuck: Math.max(0, stuck),
       safe: instant - cost > 0, rate: isFinite(rate) ? rate : 0, limit: isFinite(lim) ? lim : 0,
       t1: buyMin + craftMin + sellMin, buyMin, sellMin, craftMin, slots: ins.length,
@@ -134,7 +140,7 @@ const Engine = (() => {
     const br = SHARE * p.lv, sr = SHARE * p.hv;
     if (br <= 0 || sr <= 0) return null;
     return {
-      key: 'f' + id, kind: 'flip', name: name(id), id, ins: [{ id, label: name(id), qty: 1, unit: p.buy, cost: p.buy, p }],
+      key: 'f' + id, kind: 'flip', cat: 'flips', name: name(id), id, runeCost: 0, finishNow: p.sell - t - p.high, ins: [{ id, label: name(id), qty: 1, unit: p.buy, cost: p.buy, p }],
       outs: [{ id, label: name(id), qty: 1, unit: p.sell, tax: t, p }],
       cost: p.buy, sell: p.sell, tax: t, profit, instantProfit: p.low - tax(p.low) - p.buy,
       stuck: Math.max(0, p.buy - (p.low - tax(p.low))), safe: p.low - tax(p.low) - p.buy > 0,
@@ -156,11 +162,31 @@ const Engine = (() => {
       perHour: amt > 0 ? amt * c.profit / Math.max(spent, 30) * 60 : 0, fullMin, spent };
   }
 
-  function allRecipes() {
+  // Cheapest source for a component (Armadylean plates, Bandosian components, crystal shards) right now.
+  function compSource(key) { const b = bestComp(key); return b ? { id: b.id, name: name(b.id), gives: b.n, perUnit: b.per, price: b.p.buy } : null; }
+  // You hold some parts of a recipe (have = {id: {q, paid}}). What are your choices now?
+  function rescue(c, have) {
+    let paid = 0, backNow = 0, backSlow = 0, missNow = 0, missOffer = 0, missMin = 0; const missing = [], held = [];
+    for (const x of c.ins) {
+      const h = have[x.id]; const hq = h ? Math.min(h.q, x.qty) : 0;
+      if (hq > 0) { const pu = h.paid || x.p.buy; paid += pu * hq; backNow += (x.p.low - tax(x.p.low)) * hq; backSlow += (x.p.sell - tax(x.p.sell)) * hq; held.push({ x, q: hq, pu }); }
+      const need = x.qty - hq;
+      if (need > 1e-9) { missNow += x.p.high * need; missOffer += x.p.buy * need; missing.push({ x, q: need }); if (!x.rune) missMin = Math.max(missMin, sideMin(SHARE * x.p.lv / need)); }
+    }
+    const sellNet = c.sell - c.tax, sellMin = c.sellMin;
+    return { paid, missing, held,
+      finishNow: { total: sellNet - paid - missNow, min: 2 + c.craftMin + sellMin, spend: missNow },
+      finishOffer: { total: sellNet - paid - missOffer, min: missMin + c.craftMin + sellMin, spend: missOffer },
+      sellBackNow: { total: backNow - paid, min: 2 },
+      sellBackSlow: { total: backSlow - paid, min: Math.max(...held.map(h => sideMin(SHARE * h.x.p.hv / h.q)), 2) } };
+  }
+
+  // any = also losing ones (the stuck helper needs every combo, not only profitable ones)
+  function allRecipes(any) {
     const out = [];
     st.recipes.forEach((r, i) => {
       const c = calcRecipe(r, i);
-      if (c && !c.hidden && c.profit > 0 && (!c.ammo || c.vol >= 20)) out.push(c);
+      if (c && (any || (!c.hidden && c.profit > 0 && (!c.ammo || c.vol >= 20)))) out.push(c);
     });
     return out;
   }
@@ -234,5 +260,5 @@ const Engine = (() => {
   }
   const HEAT_MULT = { crash: 0.3, cooling: 1.15, lava: 0.4, hot: 1.2, perfect: 1.1, moment: 1, cold: 0.6, '': 1 };
 
-  return { st, init, heat, HEAT_MULT, refreshLatest, refreshVolumes, price, name, limit, tax, calcRecipe, calcFlip, plan, allRecipes, allFlips, byKey, search, history, COMP };
+  return { st, init, heat, HEAT_MULT, compSource, rescue, sideMin, refreshLatest, refreshVolumes, price, name, limit, tax, calcRecipe, calcFlip, plan, allRecipes, allFlips, byKey, search, history, COMP };
 })();

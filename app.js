@@ -19,6 +19,7 @@ const ICON = {
   wind: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h11a3 3 0 1 0-3-3M3 12h16a3 3 0 1 1-3 3M3 16h8"/></svg>',
   check: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>',
   hour: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9"/></svg>',
+  wrench: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z"/></svg>',
   refresh: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>',
   chev: (up) => '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--mut)"><path d="' + (up ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6') + '"/></svg>'
 };
@@ -47,7 +48,7 @@ function applyLook() {
 const today = () => ymd(new Date());
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 const UI = { route: 'now', arg: '', period: 0, picker: false, from: today().slice(0, 8) + '01', to: today(), tab: 'recipes', editStack: false,
-  side: 'b', openStep: -1, tradesTab: 'open', q: '', range: 1, hist: {}, histErr: {}, add: null, lastReply: 0 };
+  side: 'b', openStep: -1, tradesTab: 'open', filtersOpen: matchMedia('(min-width: 900px)').matches, res: null, q: '', range: 1, hist: {}, histErr: {}, add: null, lastReply: 0 };
 
 // ---------- formatting ----------
 function F(n) {
@@ -98,7 +99,9 @@ const budget = () => { const m = money(); return m.free == null ? S.budget : Mat
 // ---------- picks ----------
 function listFor(kind) {
   if (kind === 'recipes') return Engine.allRecipes();
-  if (kind === 'simple') return Engine.allFlips();
+  if (kind === 'combine') return Engine.allRecipes().filter((c) => c.cat === 'combine');
+  if (kind === 'skilling') return Engine.allRecipes().filter((c) => c.cat === 'skilling');
+  if (kind === 'simple' || kind === 'flips') return Engine.allFlips();
   return S.favs.map((k) => Engine.byKey(k)).filter(Boolean);
 }
 function picks(kind, ignoreLimits) {
@@ -108,14 +111,14 @@ function picks(kind, ignoreLimits) {
   const hf = S.heatFilter || 'all';
   return listFor(kind)
     .filter((c) => !S.hidden.includes(c.key) && (S.members || !c.members) && c.vol >= S.minVol)
-    .map((c) => { const p = Engine.plan(c, S.time, bud), h = Engine.heat(c); return { c, p, h, score: p.perHour * Engine.HEAT_MULT[h.tag] }; })
+    .map((c) => { const p = Engine.plan(c, S.time, bud), h = Engine.heat(c); return { c, p, h, score: (c.cat === 'skilling' ? p.total / Math.max(c.playEach * p.amt, 30) * 60 : p.perHour) * Engine.HEAT_MULT[h.tag] }; })
     .filter((x) => x.p.amt > 0 && (ignoreLimits || (x.p.total >= S.minProfit && x.p.loss <= S.maxLoss && (!S.onlySafe || x.c.safe) && (!S.skipTax || x.c.tax <= x.c.profit))))
-    .filter((x) => hf === 'all' || (hf === 'nolava' ? x.h.tag !== 'lava' && x.h.tag !== 'crash' : x.h.tag === hf))
+    .filter((x) => hf === 'all' || (hf === 'fav' ? S.favs.includes(x.c.key) : hf === 'nolava' ? x.h.tag !== 'lava' && x.h.tag !== 'crash' : x.h.tag === hf))
     .sort(sorts[S.sort] || sorts[0]);
 }
 // The Star is the best by score that is not Too hot; the rest follow by score.
 function bestMoves() {
-  const all = picks('recipes').concat(picks('simple')).sort((a, b) => b.score - a.score);
+  const all = picks('combine').concat(picks('flips')).sort((a, b) => b.score - a.score);
   const i = all.findIndex((x) => x.h.tag !== 'lava' && x.h.tag !== 'crash');
   if (i > 0) all.unshift(all.splice(i, 1)[0]);
   if (all[0]) all[0].star = true;
@@ -150,7 +153,8 @@ function heatWhy(h) {
 }
 function howTo(c) {
   if (c.kind === 'flip') return 'Simple flip: buy low, sell high';
-  return { ge_set: 'Buy the pieces, combine at a GE clerk (Sets), sell the set', crafting: 'Buy the parts, make it, sell it', disassembly: 'Buy it, take it apart, sell the parts' }[c.type] || 'Recipe';
+  if (c.cat === 'skilling') return c.act === 3 ? 'Skilling: enchant them (Magic), then sell' : c.act === 2 ? 'Skilling: attach the tips (Fletching), then sell' : 'Skilling: make them yourself, then sell';
+  return { ge_set: 'Buy the pieces, combine at a GE clerk (Sets), sell the set', crafting: 'Buy the parts, combine them, sell it', disassembly: 'Buy it, take it apart, sell the parts' }[c.type] || 'Combine';
 }
 
 // ---------- profit periods (from the watcher's daily totals) ----------
@@ -193,19 +197,242 @@ function pickCard(x) {
     '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(c.name) + '</div><div class="s mut">' + esc(howTo(c)) + '</div></div>' +
     '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + p.amt + (c.limit ? ' of ' + c.limit : '') + ' in ' + (S.time >= 1440 ? '4h' : TIMES.find((t) => t[0] === S.time)[1]) + '</div></div></div>' +
     '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
-    '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · ' + (fullLim || !c.limit ? 'whole buy limit fits' : 'all ' + c.limit + ' would take ~' + T(p.fullMin)) + '</span></div>' +
-    '<div class="tags">' + (c.safe ? '<span class="tag safe">Safe: profits even if instant</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') +
+    (c.cat === 'skilling' ? '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.playEach * (c.limit || p.amt)) + ' of play</b> for all ' + F(c.limit || p.amt) + (c.limit ? ' (buy limit)' : '') + ' · ' + FS(c.profit / c.playEach * 60) + ' per hour of play' + (c.runeCost ? ' · runes counted' : '') + '</span></div>'
+      : '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · ' + (fullLim || !c.limit ? 'whole buy limit fits' : 'all ' + c.limit + ' would take ~' + T(p.fullMin)) + '</span></div>') +
+    '<div class="tags">' + (c.safe ? '<span class="tag safe">Safe: profits even if instant</span>' : c.cat === 'combine' && c.finishNow > 0 ? '<span class="tag safe">Parts at instant price: ' + FS(c.finishNow) + ' each</span>' : '') + (c.req ? '<span class="tag">' + esc(c.req) + '</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') +
     '<span class="tag">' + FS(p.perHour) + '/hr</span><span class="tag">' + F(c.vol) + ' trades/hr</span></div></a>';
 }
 function noTopicCard(what) {
   return '<div class="card"><h2>Connect your phone chat</h2><p class="m soft" style="margin:0;line-height:1.45">' + what + ' comes from the watcher on your PC. Add your ntfy channel name in Settings once.</p><a class="btn" href="#/settings">Open Settings</a></div>';
 }
 
+const wrench = () => '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>';
+const HOWS = typeof HOW !== 'undefined' ? HOW : {};
+// Which how-to text fits a recipe.
+function howKey(c) {
+  const n = c.name.toLowerCase();
+  if (c.how) return c.how;
+  if (c.act === 2) return 'bolts_tip';
+  if (c.act === 3) return 'bolts_enchant';
+  if (c.type === 'ge_set') return 'ge_set';
+  if (/masori .*\(f\)/.test(n)) return 'masori';
+  if (/^split .*spirit shield/.test(n)) return 'spirit_split';
+  if (/spirit shield/.test(n)) return 'spirit_shield';
+  if (/^split (blade|bow)/.test(n)) return 'crystal_revert';
+  if (/(blade of saeldor|bow of faerdhinen)/.test(n)) return 'crystal_make';
+  if (/boots/.test(n)) return 'boots';
+  if (/(webweaver|ursine|accursed)/.test(n)) return 'wildy_weapons';
+  if (/torva .*repair/.test(n)) return 'torva_repair';
+  if (/dragonfire/.test(n)) return 'dfs';
+  if (/wyvern/.test(n)) return 'wyvern';
+  if (/(odium|malediction)/.test(n)) return 'wards';
+  if (/(blowpipe|toxic staff|serpentine)/.test(n)) return 'zulrah';
+  if (/kodai/.test(n)) return 'kodai';
+  if (/voidwaker/.test(n)) return 'voidwaker';
+  if (/saturated heart/.test(n)) return 'saturated_heart';
+  if (/(rupture|rancour)/.test(n)) return 'rupture_rancour';
+  if (/lance/.test(n)) return 'dhl';
+  if (/^godsword blade/.test(n)) return 'godsword_blade';
+  if (/^split .*godsword/.test(n)) return 'godsword_split';
+  if (/godsword/.test(n)) return 'godsword';
+  return '';
+}
+const GENERIC_HOW = {
+  ge_set: ['Buy every piece of the set.', 'Talk to a Grand Exchange clerk and choose Sets.', 'Click the set to put the pieces together, then sell the set.'],
+  crafting: ['Buy all the parts listed below.', 'Use one part on the other in your inventory.', 'Sell the finished item.'],
+  disassembly: ['Buy the item.', 'Take it apart (right-click it, or use it on the right tool or NPC).', 'Sell the parts.']
+};
+function howCard(c) {
+  const g = HOWS[howKey(c)] || {};
+  const steps = g.steps || GENERIC_HOW[c.type] || GENERIC_HOW.crafting;
+  const req = [c.req, g.req].filter(Boolean).join(' · ');
+  let extra = '';
+  for (const x of c.ins.filter((y) => y.comp)) {
+    const cp = Engine.COMP[x.comp];
+    const src = cp.src.map(([id, n]) => { const p = Engine.price(id); return p ? { id, n, per: p.buy / n } : null; }).filter(Boolean).sort((a, b) => a.per - b.per);
+    if (!src.length) continue;
+    const need = x.compQty, left = Math.ceil(need / src[0].n) * src[0].n - need;
+    extra += '<div class="s" style="font-weight:600;margin-top:6px">Cheapest way to get ' + need + ' ' + esc(cp.label) + ' right now</div>' +
+      src.map((s, i) => '<div class="line s' + (i ? ' mut' : '') + '"><span>' + (i ? '' : '<b class="g">Best: </b>') + esc(Engine.name(s.id)) + ' (gives ' + s.n + ')</span><span class="num">' + F(s.per) + ' each</span></div>').join('') +
+      (left > 0 ? '<p class="note" style="margin:0">Buying ' + esc(Engine.name(src[0].id)) + ' leaves ' + left + ' ' + esc(cp.label.toLowerCase()) + ' over. Keep them for the next one; profit here only counts what you use.</p>' : '');
+  }
+  return '<section class="card how" aria-label="How to do it"><h2>How to do it</h2><ol class="steps">' + steps.map((s) => '<li>' + esc(s) + '</li>').join('') + '</ol>' +
+    (req ? '<p class="s" style="margin:0"><b>You need:</b> ' + esc(req) + '</p>' : '') + (g.notes ? '<p class="note" style="margin:0">' + esc(g.notes) + '</p>' : '') + extra + '</section>';
+}
+// Buy the slow part with an offer first, then the fast parts instantly: you never hold one piece for long.
+function orderCard(c, amt) {
+  const parts = c.ins.filter((x) => !x.rune);
+  if (parts.length < 2) return '';
+  const tm = (x) => Engine.sideMin(0.25 * x.p.lv / Math.max(x.qty * amt, 1e-9));
+  const sorted = parts.slice().sort((a, b) => tm(b) - tm(a)), slow = sorted[0], rest = sorted.slice(1);
+  const restHigh = rest.reduce((s, x) => s + x.p.high * x.qty, 0) + c.ins.filter((x) => x.rune).reduce((s, x) => s + x.cost, 0);
+  const smart = c.sell - c.tax - slow.cost - restHigh;
+  const plans = [
+    { k: 'patient', t: 'All with buy offers', v: c.profit, m: c.buyMin, d: 'Cheapest, but one piece can fill while the other waits.' },
+    { k: 'smart', t: 'Smart order', v: smart, m: tm(slow) + 2, d: 'Offer for ' + slow.label + ' first. Once it fills, buy the rest instantly.' },
+    { k: 'fast', t: 'Everything instantly', v: c.finishNow, m: 2, d: 'Pay the instant price for every part. Done in minutes.' }
+  ];
+  if (plans.every((p) => p.v <= 0)) return '<section class="card" aria-label="Best order to buy"><h2>Best order to buy</h2><p class="m soft" style="margin:0;line-height:1.45">This loses money right now whichever way you buy it (best case ' + FS(Math.max(...plans.map((p) => p.v))) + ' each). Skip it for now; the star on the item page keeps it handy.</p></section>';
+  let rec = 'patient';
+  if (c.finishNow > 0 && c.finishNow >= c.profit * 0.85) rec = 'fast';
+  else if (smart > 0 && smart >= c.profit * 0.6) rec = 'smart';
+  const why = { fast: 'Buying instantly loses little margin, so there is no reason to wait and risk the price moving.', smart: 'You only wait on the slow part. The fast parts are bought the moment it fills, so you are never stuck holding half.', patient: 'Paying instant prices eats most of the margin here. Use offers, and if one part fills but the other does not within 15 min, open Trades and tap Stuck?.' }[rec];
+  return '<section class="card" aria-label="Best order to buy"><h2>Best order to buy</h2>' +
+    '<ol class="steps"><li>Place your offer for <b>' + esc(slow.label) + '</b> first. It is the slowest part (~' + T(tm(slow)) + ').</li>' +
+    rest.map((x) => '<li>When it fills, buy <b>' + esc(x.label) + '</b> ' + (rec === 'patient' ? 'with an offer at ' + F(x.p.buy) : 'instantly at ' + F(x.p.high)) + ' (~' + T(tm(x)) + ' with an offer).</li>').join('') +
+    '<li>Combine and sell at ' + F(c.sell) + '.</li></ol>' +
+    plans.map((p) => '<div class="opt' + (p.k === rec ? ' best' : '') + '"><div class="row"><span class="m" style="font-weight:600">' + p.t + (p.k === rec ? ' <span class="tag safe">Recommended</span>' : '') + '</span><span class="num ' + (p.v >= 0 ? 'g' : 'r') + '" style="font-weight:700">' + FS(p.v) + ' each</span></div><div class="s mut">' + esc(p.d) + ' Buying takes ~' + T(p.m) + '.</div></div>').join('') +
+    '<p class="note" style="margin:0">' + why + '</p></section>';
+}
+function playCard(c, p) {
+  const full = c.limit || p.amt || 1, n = Math.max(1, p.amt), perHr = 60 / c.playEach;
+  return '<section class="card" aria-label="Play time"><div class="row"><h2>Play time</h2><span class="num gold" style="font-weight:700">' + FS(c.profit / c.playEach * 60) + '/hr</span></div>' +
+    '<div class="line"><span class="soft">Full buy limit (' + F(full) + ')</span><span class="num">~' + T(c.playEach * full) + '</span></div>' +
+    '<div class="line"><span class="soft">What sells in your ' + timeWords(S.time) + ' (' + F(n) + ')</span><span class="num">~' + T(c.playEach * n) + '</span></div>' +
+    '<div class="line"><span class="soft">Made per hour of play</span><span class="num">' + F(perHr) + '</span></div>' +
+    (c.runeCost ? '<div class="line"><span class="soft">Runes per item (in Buy already)</span><span class="num">' + F(c.runeCost) + '</span></div><div class="line"><span class="soft">Runes for the full limit</span><span class="num">' + F(c.runeCost * full) + '</span></div>' : '') +
+    '<div class="line tot"><span>Profit for the full limit</span><span class="num ' + (c.profit >= 0 ? 'g' : 'r') + '">' + FS(c.profit * full) + '</span></div>' +
+    '<p class="note" style="margin:0">Play time is clicking time in the game, from game ticks. Buying and selling on the GE comes on top.</p></section>';
+}
+
+// ---------- stuck: you hold part of a set, or an item will not move ----------
+function holdMap() { const st = Sync.cached(), m = {}; for (const x of (st && st.hold) || []) m[x.k] = { q: x.q, paid: x.c }; return m; }
+function hasComp(x, hold) { return x.comp && Engine.COMP[x.comp].src.some((s) => hold[s[0]]); }
+function haveFor(c, hold) {
+  const have = {};
+  for (const x of c.ins) {
+    if (x.rune) continue;
+    if (hold[x.id]) have[x.id] = { q: Math.min(hold[x.id].q, x.qty), paid: hold[x.id].paid };
+    else if (hasComp(x, hold)) have[x.id] = { q: x.qty, paid: x.unit };
+  }
+  return have;
+}
+// Sets and combos you started: you hold at least one real piece but not everything.
+function openCombos() {
+  const hold = holdMap(); if (!Object.keys(hold).length) return [];
+  const best = {};
+  for (const c of Engine.allRecipes(true)) {
+    if (c.cat !== 'combine' || c.type === 'disassembly') continue;
+    const real = c.ins.filter((x) => !x.rune && !x.comp && hold[x.id]);
+    if (!real.length) continue;
+    const missing = c.ins.filter((x) => !x.rune && !hold[x.id] && !hasComp(x, hold));
+    const have = haveFor(c, hold), r = Engine.rescue(c, have);
+    const key = real.map((x) => x.id).sort().join(',');
+    const score = missing.length ? r.finishNow.total : 1e15;
+    if (!best[key] || best[key].score < score) best[key] = { c, r, missing, real, score, n: 0 };
+    best[key].n++;
+  }
+  // a part already used in a ready combo is not "stuck" in another one
+  const vals = Object.values(best), readyIds = new Set();
+  vals.filter((x) => !x.missing.length).forEach((x) => x.real.forEach((y) => readyIds.add(y.id)));
+  return vals.filter((x) => !x.missing.length || !x.real.some((y) => readyIds.has(y.id))).sort((a, b) => a.missing.length - b.missing.length);
+}
+function combosCard(short) {
+  const list = openCombos(); if (!list.length) return '';
+  return list.slice(0, short ? 2 : 6).map((x) => {
+    if (!x.missing.length) {
+      const pieces = x.c.ins.filter((y) => !y.rune).reduce((s, y) => s + (y.p.sell - Engine.tax(y.p.sell)) * y.qty, 0), whole = x.c.sell - x.c.tax, gain = whole - pieces;
+      return '<a class="card info" href="#/item/' + x.c.key + '"><div class="m" style="font-weight:600">Ready to combine: ' + esc(x.c.name) + '</div><div class="s soft">' +
+        (gain > 0 ? 'You have every part. Combined it sells for ' + F(gain) + ' more than the parts one by one.' : 'You have every part, but the parts sell for ' + F(-gain) + ' more on their own. Sell them separately.') + '</div></a>';
+    }
+    const opts = rescueOptions(x.r), b = opts[0], many = x.n > 1 && x.real.length === 1;
+    return '<a class="card warn" href="' + (many ? '#/stuck/' + x.real[0].id : '#/rescue/' + x.c.key + '/' + x.real[0].id) + '"><div class="m" style="font-weight:600">' + ICON.warn + ' ' + (many ? 'You have ' + esc(Engine.name(x.real[0].id)) + ' without its partner' : 'You have part of ' + esc(x.c.name)) + '</div>' +
+      '<div class="s soft">' + (many ? 'Best combo for it now: ' + esc(x.c.name) + ' (missing ' : 'Have: ' + esc(x.real.map((y) => Engine.name(y.id)).join(', ')) + '. Missing: ') + esc(x.missing.map((y) => y.label).join(', ')) + (many ? ')' : '') + '.</div>' +
+      '<div class="s">Best now: <b>' + b.t + '</b> <span class="num ' + (b.total >= 0 ? 'g' : 'r') + '">' + FS(b.total) + '</span> · tap for options</div></a>';
+  }).join('');
+}
+function rescueOptions(r) {
+  const o = [
+    Object.assign({ k: 'finishNow', t: 'Finish it now', d: 'Buy the missing part' + (r.missing.length > 1 ? 's' : '') + ' at the instant price, combine, sell.' }, r.finishNow),
+    Object.assign({ k: 'finishOffer', t: 'Finish with buy offers', d: 'Offer the normal price for the missing part' + (r.missing.length > 1 ? 's' : '') + ' and wait.' }, r.finishOffer),
+    Object.assign({ k: 'sellBackNow', t: 'Sell what you have now', d: 'Sell your part' + (r.held.length > 1 ? 's' : '') + ' at the instant price and walk away.' }, r.sellBackNow),
+    Object.assign({ k: 'sellBackSlow', t: 'Sell what you have with an offer', d: 'List your part' + (r.held.length > 1 ? 's' : '') + ' at the normal sell price and wait.' }, r.sellBackSlow)
+  ].filter((x) => (x.k.startsWith('sell') ? r.held.length : r.missing.length));
+  const fast = o.filter((x) => x.k === 'finishNow' || x.k === 'sellBackNow').sort((a, b) => b.total - a.total)[0] || o[0];
+  let best = fast;
+  for (const x of o) if ((x.k === 'finishOffer' || x.k === 'sellBackSlow') && x.min <= 30 && x.total > best.total + Math.abs(best.total) * 0.1 + 1000) best = x;
+  o.forEach((x) => { x.best = x === best; });
+  return o.sort((a, b) => (b.best - a.best) || (b.total - a.total));
+}
+const WHY = {
+  finishNow: 'Finishing now still beats selling back, and you stop waiting on the market while the margin shrinks.',
+  finishOffer: 'The missing part fills fast enough with an offer, and saving the instant price is worth it.',
+  sellBackNow: 'Finishing would cost more than it earns now. Cut it here; the money is free for a better flip.',
+  sellBackSlow: 'Finishing does not pay, and your part sells quickly at the normal price, so list it instead of dumping it.'
+};
+function rescueCmds(c, r, k) {
+  const out = [], q = (n) => Math.max(1, Math.ceil(n - 1e-9));
+  if (k === 'finishNow' || k === 'finishOffer') for (const m of r.missing) { if (m.x.rune) continue; out.push('b ' + Engine.name(m.x.id) + ' x' + q(m.q) + ' ' + Math.round(k === 'finishNow' ? m.x.p.high : m.x.p.buy)); }
+  if (k === 'sellBackNow' || k === 'sellBackSlow') for (const h of r.held) { if (h.x.comp) continue; out.push('s ' + Engine.name(h.x.id) + ' x' + q(h.q) + ' ' + Math.round(k === 'sellBackNow' ? h.x.p.low : h.x.p.sell)); }
+  return out;
+}
+function vRescue(arg) {
+  const [key, sid] = arg.split('/'), c = Engine.byKey(key);
+  let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">Stuck helper</span>' + wrench() + '</div>';
+  if (!c) return h + '<div class="err">That combo has no live prices right now.</div>';
+  if (!UI.res || UI.res.key !== key) {
+    const hold = holdMap(), have = haveFor(c, hold), st = Sync.cached();
+    const id = +sid; const off = ((st && st.open) || []).find((o) => o.it === id);
+    if (id && !have[id] && c.ins.some((x) => x.id === id)) { const x = c.ins.find((y) => y.id === id); have[id] = { q: x.qty, paid: off ? off.p : Math.round(x.unit) }; }
+    UI.res = { key, c, have };
+  }
+  UI.res.c = c;
+  const have = UI.res.have, r = Engine.rescue(c, have);
+  h += '<div class="cols"><div><h1>' + esc(c.name) + '</h1><div class="m mut" style="margin-top:3px">Tap the parts you already have. I work out the best way out from live prices.</div></div>';
+  h += '<section class="card" aria-label="Your parts"><h2>Your parts</h2>' + c.ins.filter((x) => !x.rune).map((x) => {
+    const on = !!have[x.id];
+    return '<div class="set"><button class="chip ' + (on ? 'on' : '') + '" data-act="rhave" data-id="' + x.id + '" aria-pressed="' + on + '" style="flex:none">' + (on ? 'I have it' : 'Missing') + '</button><div style="flex:1;min-width:0"><div class="t">' + esc(x.label) + '</div><div class="d">Now ' + F(x.p.low) + ' – ' + F(x.p.high) + '</div></div>' +
+      (on ? '<label class="lbl" style="width:96px;flex:none">Paid each<input class="inp" data-rpaid="' + x.id + '" value="' + short(Math.round(have[x.id].paid)) + '" inputmode="decimal"></label>' : '') + '</div>';
+  }).join('') + '</section>';
+  if (!r.held.length) return h + '<div class="empty">Tap the parts you already have.</div></div>';
+  if (!r.missing.length) return h + '<section class="card info"><h2>You have everything</h2><p class="m soft" style="margin:0">Combine it and sell at ' + F(c.sell) + '. Profit about ' + FS(c.sell - c.tax - r.paid) + '.</p><a class="btn" href="#/item/' + c.key + '">How to combine it</a></section></div>';
+  const opts = rescueOptions(r);
+  h += opts.map((o) => {
+    const cmds = rescueCmds(c, r, o.k);
+    return '<section class="card opt' + (o.best ? ' best' : '') + '"><div class="row"><h2>' + o.t + '</h2>' + (o.best ? '<span class="tag safe">Recommended</span>' : '') + '</div>' +
+      '<div class="row end"><div class="s mut">' + esc(o.d) + '</div><div style="text-align:right;flex:none"><div class="num ' + (o.total >= 0 ? 'g' : 'r') + '" style="font-weight:700;font-size:1.15rem">' + FS(o.total) + '</div><div class="xs mut">~' + T(o.min) + '</div></div></div>' +
+      (o.best ? '<p class="note" style="margin:0">' + WHY[o.k] + '</p>' : '') +
+      (cmds.length ? '<div class="xs mut">' + cmds.map(esc).join('<br>') + '</div><button class="btn' + (o.best ? '' : ' ghost') + ' small" data-act="rdo" data-cmds="' + esc(JSON.stringify(cmds)) + '">I will do this: watch these offers</button>' : '') + '</section>';
+  }).join('');
+  h += '<p class="note">Totals are for the whole combo, after GE tax, counting what you paid. Instant means buying from or selling to the current best offer.</p></div>';
+  return h;
+}
+// One item: which combos it belongs to, or (for a plain flip) the way out.
+function vStuck(id) {
+  const st = Sync.cached(), hold = holdMap(), p = Engine.price(id), nm = Engine.name(id);
+  const off = ((st && st.open) || []).find((o) => o.it === id), held = hold[id];
+  let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">Stuck helper</span>' + wrench() + '</div><div class="cols"><div><h1>' + esc(nm) + '</h1></div>';
+  const recs = Engine.allRecipes(true).filter((c) => c.cat === 'combine' && c.type !== 'disassembly' && c.ins.some((x) => x.id === id));
+  if (recs.length) {
+    h += '<section class="card"><h2>What were you making?</h2>' + recs.map((c) => '<a class="set" href="#/rescue/' + c.key + '/' + id + '"><div><div class="t">' + esc(c.name) + '</div><div class="d">' + esc(c.ins.filter((x) => !x.rune).map((x) => x.label).join(' + ')) + '</div></div><span class="gold s" style="font-weight:600">Options</span></a>').join('') + '</section>';
+  }
+  if (!p) return h + '<div class="err">No live price for this item right now.</div></div>';
+  const q = held ? held.q : off ? off.q : 1, fc = Engine.byKey('f' + id), hh = fc ? Engine.heat(fc) : { tag: '' };
+  const opts = [];
+  if (off && off.s === 'b') {
+    const prof = p.sell - Engine.tax(p.sell) - p.high;
+    opts.push({ t: 'Raise your buy offer to ' + F(p.high), v: prof * off.q, d: 'Fills in a few minutes. Profit if you then sell at ' + F(p.sell) + '.', cmds: ['cancel ' + off.i, 'b ' + nm + ' x' + off.q + ' ' + Math.round(p.high)] });
+    opts.push({ t: 'Cancel the offer', v: 0, d: 'Nothing lost. Your GP is free for a better flip.', cmds: ['cancel ' + off.i] });
+  } else {
+    const paid = held ? held.paid : off ? off.p : p.buy;
+    const now = (p.low - Engine.tax(p.low) - paid) * q, slow = (p.sell - Engine.tax(p.sell) - paid) * q;
+    const relist = off && off.s === 's' ? ['cancel ' + off.i] : [];
+    opts.push({ t: 'Sell now at ' + F(p.low), v: now, d: 'Sold in minutes to the current best buyer.', cmds: relist.concat(['s ' + nm + ' x' + q + ' ' + Math.round(p.low)]) });
+    opts.push({ t: 'List at ' + F(p.sell), v: slow, d: 'The normal sell price. About ' + T(Engine.sideMin(0.25 * p.hv / q)) + ' to sell.', cmds: relist.concat(['s ' + nm + ' x' + q + ' ' + Math.round(p.sell)]) });
+  }
+  const bi = hh.tag === 'crash' ? 0 : opts.length > 1 && opts[1].v > opts[0].v + Math.abs(opts[0].v) * 0.1 ? 1 : 0;
+  h += (recs.length ? '<h2>Or, as a plain flip</h2>' : '') + (hh.tag ? '<div class="tags">' + heatTag(hh.tag) + '<span class="s soft">' + HEAT[hh.tag].d + '</span></div>' : '');
+  h += opts.map((o, i) => '<section class="card opt' + (i === bi ? ' best' : '') + '"><div class="row"><h2>' + esc(o.t) + '</h2>' + (i === bi ? '<span class="tag safe">Recommended</span>' : '') + '</div><div class="row end"><div class="s mut">' + esc(o.d) + '</div><div class="num ' + (o.v >= 0 ? 'g' : 'r') + '" style="font-weight:700;flex:none">' + FS(o.v) + '</div></div>' +
+    '<button class="btn' + (i === bi ? '' : ' ghost') + ' small" data-act="rdo" data-cmds="' + esc(JSON.stringify(o.cmds)) + '">I will do this</button></section>').join('');
+  return h + '</div>';
+}
+
+
 // ---------- Now ----------
 function vNow() {
   const s = stats(UI.period), m = money(), best = bestMoves(), st = Sync.cached();
   let h = '<div class="top"><div class="brand"><div class="logo">GP</div><div><h1>GP Edge</h1>' + liveLine() + '</div></div>' +
-    '<button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button></div>';
+    '<div class="tr"><button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button>' + wrench() + '</div></div><div class="cols">' + combosCard(true);
   // profit
   h += '<section class="card" aria-label="Profit"><div class="row"><button class="chip" style="display:flex;align-items:center;gap:6px;background:var(--s0)" data-act="picker" aria-expanded="' + UI.picker + '">' + ICON.cal +
     esc(UI.period === 4 ? UI.from + ' to ' + UI.to : PERIODS[UI.period]) + ICON.chev(UI.picker) + '</button>' +
@@ -254,28 +481,34 @@ function vNow() {
     const now = Date.now() / 1000, b = st.buys.slice().sort((x, y) => x.t - y.t)[0], left = (b.t + 14400 - now) / 60;
     if (left > 0) h += '<a class="card info" href="#/trades" style="flex-direction:row;align-items:center;gap:12px">' + ICON.reset + '<div><div class="m" style="font-weight:600">Buy limit ready in ' + T(left) + '</div><div class="m soft">' + esc(b.n) + ': you can buy again at ' + hhmm(b.t + 14400) + '</div></div></a>';
   }
-  if (best.length > 1) h += '<section style="display:flex;flex-direction:column;gap:8px"><div class="row"><h2 style="font:600 1rem \'Space Grotesk\',sans-serif">More picks for you</h2><a class="s gold" style="font-weight:600" href="#/flips">See all</a></div>' + best.slice(1, 4).map(pickCard).join('') + '</section>';
-  h += '<p class="note" style="text-align:center">Prices from the OSRS Wiki live feed. Profit shown is what can really sell in your ' + timeWords(S.time) + '.</p>';
+  if (best.length > 1) h += '<section style="display:flex;flex-direction:column;gap:8px"><div class="row"><h2 style="font:600 1rem \'Space Grotesk\',sans-serif">More picks for you</h2><a class="s gold" style="font-weight:600" href="#/flips">See all</a></div>' + best.slice(1, 5).map(pickCard).join('') + '</section>';
+  h += '</div><p class="note" style="text-align:center">Prices from the OSRS Wiki live feed. Profit shown is what can really sell in your ' + timeWords(S.time) + '. Skilling items are in their own tab.</p>';
   return h;
 }
 
-// ---------- Flips ----------
-function vFlips() {
-  let h = '<div class="top"><h1>Flips</h1>' + liveLine() + '</div>' +
-    '<label class="search">' + ICON.search + '<span hidden>Search any item</span><input type="search" data-search placeholder="Search any item" value="' + esc(UI.q) + '" autocomplete="off"></label><div id="sug"></div>' +
-    '<div class="seg" role="tablist">' + [['recipes', 'Recipes'], ['simple', 'Simple'], ['favs', 'Favourites']].map(([k, l]) => '<button role="tab" class="' + (UI.tab === k ? 'on' : '') + '" data-act="tab" data-v="' + k + '">' + l + '</button>').join('') + '</div>';
+// ---------- Combine / Flips / Skilling (one list screen, three kinds) ----------
+const LISTS = {
+  combine: { t: 'Combine', d: 'Sets, spirit shields, boots, jewellery and other upgrades. Buy the parts, put them together, sell. Every one has steps inside.' },
+  flips: { t: 'Flips', d: 'Plain buying and selling. No crafting, no combining.' },
+  skilling: { t: 'Skilling', d: 'High-volume items you make yourself in the game. Shows the play time for the full buy limit and the profit per hour of play.' }
+};
+function vList(cat) {
+  const L = LISTS[cat];
+  let h = '<div class="top"><div><h1>' + L.t + '</h1>' + liveLine() + '</div><div class="tr">' + wrench() + '</div></div>' +
+    '<p class="s mut" style="margin:0;line-height:1.4">' + L.d + '</p>' +
+    '<label class="search">' + ICON.search + '<span hidden>Search any item</span><input type="search" data-search placeholder="Search any item" value="' + esc(UI.q) + '" autocomplete="off"></label><div id="sug"></div>';
   const chipRow = (label, items, cur, act) => '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">' + label + '</span><div class="chips">' + items.map(([v, l]) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-act="' + act + '" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
   const m = money();
-  h += '<section class="card" aria-label="Filters"><div class="row"><h2>Filters</h2><span class="s mut">' + (m.free != null ? 'Free GP <span class="num" style="color:var(--tx)">' + F(m.free) + '</span>' : 'Budget <span class="num" style="color:var(--tx)">' + F(S.budget) + '</span>') + '</span></div>' +
+  h += '<details class="card" aria-label="Filters"' + (UI.filtersOpen ? ' open' : '') + ' data-filters><summary class="row"><h2>Filters</h2><span class="s mut">' + (m.free != null ? 'Free GP <span class="num" style="color:var(--tx)">' + F(m.free) + '</span>' : 'Budget <span class="num" style="color:var(--tx)">' + F(S.budget) + '</span>') + ' · ' + (S.time >= 1440 ? 'any time' : TIMES.find((t) => t[0] === S.time)[1]) + '</span></summary>' +
     chipRow('Time I have (buy to sell)', TIMES, S.time, 'time') +
     chipRow('Min profit per trade', [[5e4, '50k'], [1e5, '100k'], [2.5e5, '250k'], [5e5, '500k'], [1e6, '1m']], S.minProfit, 'minp') +
     chipRow('Max loss if stuck', [[1e6, '1m'], [5e6, '5m'], [2e7, '20m'], [1e15, 'Any']], S.maxLoss, 'maxl') +
     chipRow('Sort by', [[0, 'Best for me'], [1, 'Total profit'], [2, 'Fastest']], S.sort, 'sort') +
-    chipRow('Tags', [['all', 'All'], ['nolava', 'Skip risky'], ['hot', 'Hot'], ['cooling', 'Cooling down'], ['perfect', 'Perfect'], ['moment', 'Perfect moment'], ['cold', 'Cold']], S.heatFilter || 'all', 'heatf') + '</section>';
-  const rows = picks(UI.tab);
+    chipRow('Tags', [['all', 'All'], ['fav', 'Favourites'], ['nolava', 'Skip risky'], ['hot', 'Hot'], ['cooling', 'Cooling down'], ['perfect', 'Perfect'], ['moment', 'Perfect moment'], ['cold', 'Cold']], S.heatFilter || 'all', 'heatf') + '</details>';
+  const rows = picks(cat);
   h += '<p class="s mut" style="margin:0;line-height:1.4"><span class="num" style="color:var(--tx)">' + rows.length + '</span> fit. Profit shown is what you can really do in <span style="color:var(--tx)">' + timeWords(S.time) + '</span>, from how fast each item trades.</p>';
-  if (!rows.length) h += '<div class="empty">' + (UI.tab === 'favs' && !S.favs.length ? 'No favourites yet. Tap the star on any item to add it.' : 'Nothing fits right now. Give it more time, lower the min profit or allow a bigger loss.') + '</div>';
-  h += rows.slice(0, 40).map(pickCard).join('');
+  if (!rows.length) h += '<div class="empty">' + (S.heatFilter === 'fav' ? 'No favourites here yet. Tap the star on any item to add it.' : 'Nothing fits right now. Give it more time, lower the min profit or allow a bigger loss.') + '</div>';
+  h += '<div class="list">' + rows.slice(0, 40).map(pickCard).join('') + '</div>';
   return h;
 }
 
@@ -288,8 +521,9 @@ function vItem(key) {
   if (!UI.hist[id] && !UI.histErr[id]) Engine.history(id).then((d) => { UI.hist[id] = d; if (UI.route === 'item') render(); }).catch((e) => { UI.histErr[id] = e.message; if (UI.route === 'item') render(); });
   let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">' + (p0 ? 'Prices ' + ago(p0.fresh) : '') + '</span>' +
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
-  h += '<div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
-  if (!p0) return h + '<div class="err">No recent trades for this item in the live feed.</div>';
+  h += '<div class="cols"><div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
+  if (!p0) return h + '<div class="err">No recent trades for this item in the live feed.</div></div>';
+  if (c && c.kind === 'recipe') h += howCard(c);
   if (c) { const hh = Engine.heat(c); if (hh.tag) h += '<section class="card h-' + hh.tag + '"><div class="tags">' + heatTag(hh.tag) + '</div><p class="m soft" style="margin:0;line-height:1.45">' + HEAT[hh.tag].d + '</p><p class="note" style="margin:0">' + heatWhy(hh) + '</p></section>'; else h += '<p class="note" style="margin:0">' + heatWhy(hh) + '</p>'; }
   // price range + chart
   const H = UI.hist[id], rk = ['r5', 'r60', 'r360', 'r1440'][UI.range], R = H ? H[rk] : null;
@@ -313,6 +547,8 @@ function vItem(key) {
       '<div class="grid3" style="text-align:center"><div class="cell"><div class="k">Buy</div><div class="v m">~' + T(c.buyMin) + '</div></div><div class="cell"><div class="k">' + (c.kind === 'flip' ? 'Collect' : 'Make') + '</div><div class="v m">~' + T(Math.max(c.craftMin, 0.5)) + '</div></div><div class="cell"><div class="k">Sell</div><div class="v m">~' + T(c.sellMin) + '</div></div></div>' +
       '<p class="m soft" style="margin:0;line-height:1.45">' + (p.amt > 0 ? 'In your <b style="color:var(--tx)">' + timeWords(S.time) + '</b> you can really do <b style="color:var(--tx)">' + p.amt + (c.limit ? ' of ' + c.limit : '') + '</b>. About ' + (c.rate >= 1 ? Math.round(c.rate) : c.rate.toFixed(1)) + ' sell each hour.' : 'This takes longer than your ' + timeWords(S.time) + '. Pick more time in Flips to see it.') + '</p>' +
       '<p class="note" style="margin:0">From how many really traded in the last hours. You get about 1 in 4 of the trades at your price.</p></section>';
+    if (c.cat === 'combine') h += orderCard(c, Math.max(1, p.amt));
+    if (c.cat === 'skilling') h += playCard(c, p);
     const amt = Math.max(1, p.amt);
     h += '<section class="card" aria-label="Your profit"><h2>Your profit</h2>' +
       '<div class="line"><span class="soft">Sell</span><span class="num">' + full(c.sell) + '</span></div>' +
@@ -335,7 +571,7 @@ function vItem(key) {
   h += '<section style="display:flex;flex-direction:column;gap:8px"><h2>Check prices elsewhere</h2><div class="links">' +
     '<a href="https://prices.runescape.wiki/osrs/item/' + id + '" target="_blank" rel="noopener">Wiki prices</a><a href="https://www.ge-tracker.com/item/' + id + '" target="_blank" rel="noopener">GE Tracker</a>' +
     '<a href="https://secure.runescape.com/m=itemdb_oldschool/viewitem?obj=' + id + '" target="_blank" rel="noopener">Official GE</a><a href="https://oldschool.runescape.wiki/w/Special:Lookup?type=item&amp;id=' + id + '" target="_blank" rel="noopener">Wiki page</a></div></section>';
-  h += '<div class="btns"><button class="btn" data-act="placed" data-k="' + (c ? c.key : 'i' + id) + '">I placed ' + (c && c.ins.length > 1 ? 'the buy offers' : 'a buy offer') + '</button><button class="btn danger" style="flex:0 0 auto" data-act="hide" data-k="' + (c ? c.key : 'i' + id) + '">Hide</button></div>';
+  h += '</div><div class="btns"><button class="btn" data-act="placed" data-k="' + (c ? c.key : 'i' + id) + '">I placed ' + (c && c.ins.length > 1 ? 'the buy offers' : 'a buy offer') + '</button><button class="btn danger" style="flex:0 0 auto" data-act="hide" data-k="' + (c ? c.key : 'i' + id) + '">Hide</button></div>';
   return h;
 }
 function chart(pts) {
@@ -352,7 +588,7 @@ function chart(pts) {
 // ---------- Trades ----------
 function vTrades() {
   const st = Sync.cached(), s = stats(0);
-  let h = '<div class="top"><h1>Trades</h1><button class="btn small" data-act="add">' + (UI.add ? 'Close' : '+ Add trade') + '</button></div>';
+  let h = '<div class="top"><h1>Trades</h1><div class="tr"><button class="btn small" data-act="add">' + (UI.add ? 'Close' : '+ Add trade') + '</button>' + wrench() + '</div></div>';
   if (!S.topic) return h + noTopicCard('Your trade list');
   h += '<div class="grid3"><div class="card" style="padding:9px 10px;gap:2px"><div class="xs mut">Profit today</div><div class="num ' + (s && s.p < 0 ? 'r' : 'g') + '" style="font-weight:700">' + (s ? FS(s.p) : '–') + '</div></div>' +
     '<div class="card" style="padding:9px 10px;gap:2px"><div class="xs mut">GE tax paid</div><div class="num" style="font-weight:700">' + (s ? F(s.tx) : '–') + '</div></div>' +
@@ -360,6 +596,7 @@ function vTrades() {
   if (UI.add) h += addForm();
   if (!st) return h + '<div class="empty">' + (Sync.error ? 'Could not reach your channel: ' + esc(Sync.error) : 'Waiting for the first update from your PC watcher. It sends one every few minutes.') + '</div>';
   const open = st.open || [], recent = st.recent || [];
+  h += combosCard(false);
   h += '<div class="seg" role="tablist"><button role="tab" class="' + (UI.tradesTab === 'open' ? 'on' : '') + '" data-act="ttab" data-v="open">Open (' + open.length + ')</button><button role="tab" class="' + (UI.tradesTab === 'closed' ? 'on' : '') + '" data-act="ttab" data-v="closed">Recent sales</button></div>';
   const now = Date.now() / 1000;
   if (UI.tradesTab === 'open') {
@@ -374,7 +611,7 @@ function vTrades() {
       return '<div class="item"><div class="row top-al"><div><div class="xs" style="font-weight:700;letter-spacing:.5px;color:' + (buy ? 'var(--blue)' : 'var(--gold)') + '">' + (buy ? 'BUYING' : 'SELLING') + ' · #' + o.i + '</div><div class="nm">' + esc(o.n) + '</div></div>' +
         '<div style="text-align:right"><div class="num" style="font-weight:600">' + full(o.p) + '</div><div class="xs mut">' + o.q + ' wanted</div></div></div>' +
         '<div class="row s soft"><span>' + esc(status) + '</span><span class="tag" style="flex:none">' + (o.src === 'dink' ? 'RuneLite: exact' : 'Price watch') + '</span></div>' +
-        '<div class="btns"><button class="btn ghost small" data-act="done" data-i="' + o.i + '">It filled</button><button class="btn danger small" data-act="cancel" data-i="' + o.i + '">Cancel</button></div></div>';
+        '<div class="btns"><button class="btn ghost small" data-act="done" data-i="' + o.i + '">It filled</button><a class="btn ghost small" href="#/stuck/' + o.it + '">Stuck?</a><button class="btn danger small" data-act="cancel" data-i="' + o.i + '">Cancel</button></div></div>';
     }).join('');
   } else {
     if (!recent.length) h += '<div class="empty">No sales yet.</div>';
@@ -388,7 +625,7 @@ function vTrades() {
   const buys = {}; for (const b of st.buys || []) { const k = b.it; if (!buys[k]) buys[k] = { n: b.n, q: 0, t: b.t, it: k }; buys[k].q += b.q; buys[k].t = Math.min(buys[k].t, b.t); }
   const bl = Object.values(buys);
   if (bl.length) h += '<section class="card" aria-label="Buy limits"><h2>Buy limits (reset 4 hours after buying)</h2>' + bl.map((b) => { const lim = Engine.limit(b.it), left = (b.t + 14400 - now) / 60; return '<div class="set"><div><div class="t">' + esc(b.n) + '</div><div class="d">' + b.q + (lim ? ' of ' + lim : '') + ' used' + (lim ? ' · ' + Math.max(0, lim - b.q) + ' left now' : '') + '</div></div><div style="text-align:right"><div class="num m b" style="font-weight:600">' + (left > 0 ? 'in ' + T(left) : 'ready') + '</div><div class="xs mut">at ' + hhmm(b.t + 14400) + '</div></div></div>'; }).join('') + '</section>';
-  if ((st.hold || []).length) h += '<section class="card" aria-label="What you hold"><h2>What you hold</h2>' + st.hold.map((x) => '<div class="set"><div class="t">' + esc(x.n) + '</div><div class="num m soft">' + x.q + ' · avg ' + F(x.c) + '</div></div>').join('') + '</section>';
+  if ((st.hold || []).length) h += '<section class="card" aria-label="What you hold"><h2>What you hold</h2>' + st.hold.map((x) => '<div class="set"><div><div class="t">' + esc(x.n) + '</div><div class="num s soft">' + (Math.round(x.q * 100) / 100) + ' · avg ' + F(x.c) + '</div></div><a class="btn ghost small" style="flex:none" href="#/stuck/' + x.k + '">Stuck?</a></div>').join('') + '<p class="note" style="margin:0">Only bought part of a set, or something will not sell? Tap Stuck? and I will tell you the best way out.</p></section>';
   h += '<p class="note" style="text-align:center">Updated ' + (st.at ? ago(now - st.at) : '–') + ' from your PC. RuneLite trades are exact; phone trades are watched against live prices and marked "likely" until you collect.</p>';
   return h;
 }
@@ -415,7 +652,7 @@ function vSettings() {
     { ok: !!S.done.win, t: 'Start with Windows', s: S.done.win ? 'Done' : 'Alerts stop if the PC restarts until this is on', how: ['Ask Claude to turn on autostart for the watcher', 'It then starts by itself, hidden'], btn: 'win' }
   ];
   const nDone = steps.filter((x) => x.ok).length;
-  let h = '<h1>Settings</h1><section class="card" aria-label="Setup helper"><div class="row"><h2>Setup helper</h2><span class="num s gold">' + nDone + ' of ' + steps.length + ' done</span></div><div class="prog"><span style="width:' + (nDone / steps.length * 100) + '%;background:var(--gold)"></span></div>' +
+  let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><h1 style="flex:1">Settings</h1></div><div class="cols"><section class="card" aria-label="Setup helper"><div class="row"><h2>Setup helper</h2><span class="num s gold">' + nDone + ' of ' + steps.length + ' done</span></div><div class="prog"><span style="width:' + (nDone / steps.length * 100) + '%;background:var(--gold)"></span></div>' +
     steps.map((x, i) => '<div class="step"><button data-act="step" data-i="' + i + '" aria-expanded="' + (UI.openStep === i) + '"><span class="badge ' + (x.ok ? 'ok' : '') + '">' + (x.ok ? '✓' : i + 1) + '</span><span style="flex:1;min-width:0"><span style="display:block;font-size:.87rem;font-weight:600">' + x.t + '</span><span style="display:block;font-size:.75rem;color:' + (x.ok ? 'var(--green2)' : 'var(--gold2)') + '">' + esc(x.s) + '</span></span>' + ICON.chev(UI.openStep === i) + '</button>' +
       (UI.openStep === i ? '<ol>' + x.how.map((y) => '<li>' + esc(y) + '</li>').join('') + '</ol>' + (x.btn && !x.ok ? '<button class="btn ghost small" style="margin-left:38px;width:calc(100% - 38px)" data-act="markdone" data-v="' + x.btn + '">I did this</button>' : '') : '') + '</div>').join('') +
     '<label class="lbl" style="margin-top:4px">Phone chat channel<input class="inp" data-set="topic" value="' + esc(S.topic) + '" placeholder="gp-..." autocapitalize="off" autocorrect="off" spellcheck="false"></label>' +
@@ -458,21 +695,22 @@ function vSettings() {
   h += '<section class="card" aria-label="My data"><h2>My data</h2>' +
     '<div class="set"><div><div class="t">Export my sales</div><div class="d">Spreadsheet file (CSV) of recent sales and daily totals</div></div><button class="btn ghost small" data-act="export">Export</button></div>' +
     '<div class="set"><div><div class="t">Hidden items (' + S.hidden.length + ')</div><div class="d">' + (S.hidden.length ? S.hidden.map((k) => esc((Engine.byKey(k) || { name: Engine.name(+k.slice(1)) }).name)).join(', ') : 'Items you hid never show in picks') + '</div></div>' + (S.hidden.length ? '<button class="btn ghost small" data-act="unhide">Show all</button>' : '') + '</div>' +
-    '<p class="note" style="margin:0">Prices: OSRS Wiki live feed (checked every minute while open). Realistic prices use the last hour of trades. Prices older than 20 min are left out of picks. Fan-made, not made or endorsed by Jagex.</p></section>';
+    '<p class="note" style="margin:0">Prices: OSRS Wiki live feed (checked every minute while open). Realistic prices use the last hour of trades. Prices older than 20 min are left out of picks. Fan-made, not made or endorsed by Jagex.</p></section></div>';
   return h;
 }
 
 // ---------- router + render ----------
 function render() {
   const v = $('#view');
-  const fn = { now: vNow, flips: vFlips, item: () => vItem(UI.arg), trades: vTrades, settings: vSettings }[UI.route] || vNow;
+  const fn = { now: vNow, combine: () => vList('combine'), flips: () => vList('flips'), skilling: () => vList('skilling'), item: () => vItem(UI.arg), trades: vTrades, settings: vSettings, stuck: () => vStuck(+UI.arg), rescue: () => vRescue(UI.arg) }[UI.route] || vNow;
   try { v.innerHTML = fn(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
-  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === (UI.route === 'item' ? '' : UI.route)));
-  if (UI.route === 'flips' && UI.q) showSug();
+  const navOn = UI.route === 'item' ? ((Engine.byKey(UI.arg) || {}).cat || '') : ['stuck', 'rescue'].includes(UI.route) ? 'trades' : UI.route;
+  document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === navOn));
+  if (['combine', 'flips', 'skilling'].includes(UI.route) && UI.q) showSug();
 }
 function route() {
   const h = location.hash.replace(/^#\/?/, '') || 'now';
-  const [r, arg] = h.split('/');
+  const [r, ...rest] = h.split('/'); const arg = rest.join('/');
   const changed = r !== UI.route || arg !== UI.arg;
   UI.route = r; UI.arg = arg || '';
   render();
@@ -534,7 +772,9 @@ const ACT = {
   maxl: (el) => { S.maxLoss = +el.dataset.v; save(); render(); },
   sort: (el) => { S.sort = +el.dataset.v; save(); render(); },
   heatf: (el) => { S.heatFilter = el.dataset.v; save(); render(); },
-  back: () => { if (history.length > 1) history.back(); else location.hash = '#/flips'; },
+  back: () => { if (history.length > 1) history.back(); else location.hash = '#/now'; },
+  rhave: (el) => { const id = +el.dataset.id, x = UI.res.c.ins.find((y) => y.id === id); if (UI.res.have[id]) delete UI.res.have[id]; else UI.res.have[id] = { q: x.qty, paid: Math.round(x.unit) }; render(); },
+  rdo: (el) => { const cmds = JSON.parse(el.dataset.cmds || '[]'); if (!cmds.length) return toast('Nothing to send for this one.'); cmds.forEach((l) => sendCmd(l)); toast('Added ' + cmds.length + ' line' + (cmds.length > 1 ? 's' : '') + '. Do it in the game, then tap Send to PC.'); },
   fav: (el) => { const k = el.dataset.k, i = S.favs.indexOf(k); if (i >= 0) S.favs.splice(i, 1); else S.favs.push(k); save(); render(); toast(i >= 0 ? 'Removed from favourites' : 'Added to favourites'); },
   hide: (el) => { const k = el.dataset.k; if (!S.hidden.includes(k)) S.hidden.push(k); save(); toast('Hidden. Show it again in Settings, My data.'); ACT.back(); },
   range: (el) => { UI.range = +el.dataset.i; render(); },
@@ -623,8 +863,10 @@ document.addEventListener('change', (e) => {
     if (k === 'topic') { refreshSync(true); toast('Channel saved.'); }
     if (k === 'summaryAt' && S.topic) sendCmd('set summary ' + S.summaryAt);
   }
+  if (t.matches('[data-rpaid]')) { const v = parseGp(t.value), id = +t.dataset.rpaid; if (v != null && UI.res && UI.res.have[id]) { UI.res.have[id].paid = v; render(); } }
   if (t.matches('[data-quiet]')) { S.quiet[t.dataset.quiet] = t.value; save(); render(); pushQuiet(); }
 });
+document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.matches('[data-filters]')) UI.filtersOpen = e.target.open; }, true);
 window.addEventListener('hashchange', route);
 
 // ---------- live updates ----------
