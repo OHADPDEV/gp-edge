@@ -194,3 +194,14 @@ a.set{color:inherit;text-decoration:none}
 .wl{height:8px;border-radius:4px;background:var(--red);overflow:hidden}.wl span{display:block;height:100%;background:var(--green)}
 .cols2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 @media (max-width:520px){.cols2{grid-template-columns:1fr}}
+/* v8 profit slider */
+.rs{position:relative;height:30px;touch-action:pan-y;cursor:grab;-webkit-user-select:none;user-select:none}
+.rs.drag{cursor:grabbing}
+.rs .rbar{position:absolute;left:0;right:0;top:12px}
+.rs .be{position:absolute;top:7px;width:2px;height:16px;border-radius:1px;background:var(--tx);opacity:.75;transform:translateX(-1px)}
+.rs .th{position:absolute;top:5px;width:20px;height:20px;border-radius:50%;background:#FFF6E0;border:3px solid var(--gold);box-shadow:0 1px 5px #000a;transform:translateX(-50%);transition:transform .1s}
+.rs.drag .th{transform:translateX(-50%) scale(1.2)}
+.rs .bub{position:absolute;bottom:31px;z-index:3;white-space:nowrap;background:#15110B;border:1px solid var(--gold);border-radius:8px;padding:5px 9px;font-size:.74rem;color:var(--tx);pointer-events:none;display:none;box-shadow:0 3px 10px #000a}
+.rs.show .bub{display:block}
+.rs .bub .g{color:var(--green)}.rs .bub .r{color:var(--red)}
+.pf.r{color:var(--red)}

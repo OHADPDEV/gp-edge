@@ -49,7 +49,7 @@ function applyLook() {
 const today = () => ymd(new Date());
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 const UI = { route: 'now', arg: '', period: 0, picker: false, from: today().slice(0, 8) + '01', to: today(), tab: 'recipes', editStack: false,
-  side: 'b', openStep: -1, tradesTab: 'open', filtersOpen: matchMedia('(min-width: 900px)').matches, res: null, ranks: {}, seed: (Math.random() * 1e9) | 0, drops: [], dropsOpen: false, q: '', range: 1, hist: {}, histErr: {}, add: null, lastReply: 0 };
+  side: 'b', openStep: -1, tradesTab: 'open', filtersOpen: matchMedia('(min-width: 900px)').matches, res: null, ranks: {}, slide: {}, seed: (Math.random() * 1e9) | 0, drops: [], dropsOpen: false, q: '', range: 1, hist: {}, histErr: {}, add: null, lastReply: 0 };
 
 // ---------- formatting ----------
 function F(n) {
@@ -260,15 +260,14 @@ function pickCard(x) {
     return '<a class="item' + (tag ? ' h-' + tag : '') + '" href="#/item/' + c.key + '">' + head +
       '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(parts.map((y) => y.label.replace(/ \(buy .*\)$/, '')).join(' + ')) + '</div></div>' +
       '<div style="flex:none;text-align:right"><div class="pf">' + FS(hi) + '</div><div class="xs mut">profit each</div></div></div>' +
-      '<div class="range"><div class="row xs mut"><span>Parts bought instantly</span>' + (lo < 0 && hi > 0 ? '<span>break-even</span>' : '') + '<span>Parts bought with offers</span></div><div class="rbar">' + (lo < 0 && hi > 0 ? '<span class="neg" style="left:0;width:' + (-lo / (hi - lo) * 100).toFixed(1) + '%"></span><span style="left:' + (-lo / (hi - lo) * 100).toFixed(1) + '%;right:0"></span>' : '<span class="' + (hi <= 0 ? 'neg' : '') + '" style="left:0;right:0"></span>') + '</div>' +
-      '<div class="row s"><span class="num ' + (lo >= 0 ? 'g' : 'r') + '">' + FS(lo) + '</span><span class="num g">' + FS(hi) + '</span></div></div>' +
+      rangeBar(c, p, 'each') +
       '<div class="grid3"><div class="cell"><div class="k">Parts cost</div><div class="v m">' + F(c.cost) + '</div><div class="xs mut">to ' + F(c.costHigh) + ' instantly</div></div><div class="cell"><div class="k">Sells for</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">' + possible(c, p).replace(' of ' + F(c.limit), '') + '</div><div class="v m g">' + FS(p.total) + '</div></div></div>' +
       '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell' + (lp ? ' · max ' + lp.n + ' every 4h (' + esc(Engine.name(lp.x.id)) + ' limit)' : '') + '</span></div>' +
       '<div class="tags">' + guardTags(x) + (c.req ? '<span class="tag">' + esc(c.req) + '</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') + '<span class="tag">If stuck ' + F(-p.loss) + '</span></div></a>';
   }
   return '<a class="item' + (tag ? ' h-' + tag : '') + '" href="#/item/' + c.key + '">' + head +
     '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(howTo(c)) + '</div></div>' +
-    '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + possible(c, p) + '</div></div></div>' +
+    '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + possible(c, p) + '</div></div></div>' + rangeBar(c, p, 'total') +
     '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
     (c.cat === 'skilling' ? '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.playEach * (c.limit || p.amt)) + ' of play</b> for all ' + F(c.limit || p.amt) + (c.limit ? ' (buy limit)' : '') + ' · ' + FS(c.profit / c.playEach * 60) + ' per hour of play' + (c.runeCost ? ' · runes counted' : '') + '</span></div>'
       : '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · ' + (fullLim || !c.limit ? 'whole buy limit fits' : 'all ' + c.limit + ' would take ~' + T(p.fullMin)) + '</span></div>') +
@@ -296,6 +295,48 @@ function noTopicCard(what) {
 }
 
 const wrench = () => favLink() + '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>';
+// ---------- profit slider: drag between buying instantly and buying with an offer ----------
+// Profit each at buy price B (sell price stays as listed): profit - (B - offer price).
+function instantPrice(c) { return c.costHigh != null ? c.costHigh : c.ins && c.ins[0] && c.ins[0].p ? c.ins[0].p.high : c.cost; }
+function rangeBar(c, p, mode) {
+  const offP = c.cost, insP = Math.max(instantPrice(c), offP), hi = c.profit, lo = hi - (insP - offP), be = offP + hi;
+  const L = { combine: ['Parts bought instantly', 'Parts bought with offers', 'Pay for parts'], flips: ['Bought instantly', 'Bought with an offer', 'Buy at'], skilling: ['Materials bought instantly', 'Materials with offers', 'Pay for materials'] }[c.cat] || ['Bought instantly', 'Bought with an offer', 'Buy at'];
+  const zero = lo < 0 && hi > 0 ? (-lo / (hi - lo) * 100).toFixed(1) : null;
+  const fill = zero ? '<span class="neg" style="left:0;width:' + zero + '%"></span><span style="left:' + zero + '%;right:0"></span>' : '<span class="' + (hi <= 0 ? 'neg' : '') + '" style="left:0;right:0"></span>';
+  return '<div class="range"><div class="row xs mut"><span>' + L[0] + '</span><span>' + L[1] + '</span></div>' +
+    (insP > offP ? '<div class="rs" data-slide="' + c.key + '" data-off="' + offP + '" data-ins="' + insP + '" data-pr="' + hi + '" data-amt="' + (p.amt || 1) + '" data-mode="' + mode + '" data-lbl="' + L[2] + '" role="slider" aria-label="Drag to see profit at other buy prices" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100">' +
+      '<div class="rbar">' + fill + '</div>' + (zero ? '<i class="be" style="left:' + zero + '%"></i>' : '') + '<b class="th" style="left:100%"></b><div class="bub"></div></div>' : '<div class="rbar">' + fill + '</div>') +
+    '<div class="row s"><span><span class="num ' + (lo >= 0 ? 'g' : 'r') + '">' + FS(lo) + '</span> <span class="xs mut">at ' + F(insP) + '</span></span>' + (zero ? '<span class="xs" style="color:var(--tx)">break-even ' + F(be) + '</span>' : '') + '<span><span class="xs mut">at ' + F(offP) + '</span> <span class="num g">' + FS(hi) + '</span></span></div></div>';
+}
+function slideTo(el, t, show) {
+  t = Math.max(0, Math.min(1, t));
+  const off = +el.dataset.off, ins = +el.dataset.ins, pr = +el.dataset.pr, amt = +el.dataset.amt;
+  const B = Math.round(ins + (off - ins) * t), each = pr - (B - off), pct = (t * 100).toFixed(1) + '%';
+  el.querySelector('.th').style.left = pct;
+  el.setAttribute('aria-valuenow', Math.round(t * 100));
+  const bub = el.querySelector('.bub');
+  bub.style.left = pct; bub.style.transform = 'translateX(-' + pct + ')';
+  bub.innerHTML = esc(el.dataset.lbl) + ' <b>' + F(B) + '</b> · <b class="' + (each >= 0 ? 'g' : 'r') + '">' + FS(each) + ' each</b>' + (amt > 1 ? ' <span class="mut">(' + FS(each * amt) + ' for ' + F(amt) + ')</span>' : '');
+  el.classList.toggle('show', !!show || t < 0.995);
+  const card = el.closest('.item'), pf = card && card.querySelector('.pf');
+  if (pf) { const v = el.dataset.mode === 'each' ? each : each * amt; pf.textContent = FS(v); pf.classList.toggle('r', v < 0); }
+  UI.slide[el.dataset.slide] = t;
+}
+function initSliders() {
+  document.querySelectorAll('[data-slide]').forEach((el) => { const t = UI.slide[el.dataset.slide]; if (t != null && t < 0.995) slideTo(el, t); });
+}
+let SLD = null;
+const slideT = (el, e) => { const r = el.getBoundingClientRect(); return (e.clientX - r.left) / r.width; };
+document.addEventListener('pointerdown', (e) => {
+  const el = e.target.closest('[data-slide]'); if (!el) return;
+  e.preventDefault(); SLD = el; el.setPointerCapture(e.pointerId); el.classList.add('drag'); slideTo(el, slideT(el, e), true);
+});
+document.addEventListener('pointermove', (e) => { if (SLD) slideTo(SLD, slideT(SLD, e), true); });
+const slideEnd = () => { if (!SLD) return; SLD.classList.remove('drag'); slideTo(SLD, UI.slide[SLD.dataset.slide]); SLD = null; };
+document.addEventListener('pointerup', slideEnd);
+document.addEventListener('pointercancel', slideEnd);
+// a tap on the slider must not open the item
+document.addEventListener('click', (e) => { if (e.target.closest('[data-slide]')) { e.preventDefault(); e.stopPropagation(); } }, true);
 // ---------- favourites ----------
 const favLink = () => '<a class="back favlink' + (UI.route === 'favs' ? ' on' : '') + '" href="#/favs" aria-label="Favourites (' + S.favs.length + ')">' + ICON.star + (S.favs.length ? '<span class="cnt">' + S.favs.length + '</span>' : '') + '</a>';
 // small star on cards and trade rows: add or remove without opening the item
@@ -862,7 +903,7 @@ function vSettings() {
 function render() {
   const v = $('#view');
   const fn = { now: vNow, combine: () => vList('combine'), flips: () => vList('flips'), skilling: () => vList('skilling'), item: () => vItem(UI.arg), trades: vTrades, favs: vFavs, settings: vSettings, stuck: () => vStuck(+UI.arg), rescue: () => vRescue(UI.arg) }[UI.route] || vNow;
-  try { v.innerHTML = fn(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
+  try { v.innerHTML = fn(); initSliders(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
   const navOn = UI.route === 'item' ? ((Engine.byKey(UI.arg) || {}).cat || '') : ['stuck', 'rescue'].includes(UI.route) ? 'trades' : UI.route;
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === navOn));
   if (['combine', 'flips', 'skilling'].includes(UI.route) && UI.q) showSug();
@@ -1034,7 +1075,7 @@ document.addEventListener('toggle', (e) => { if (e.target.matches && e.target.ma
 window.addEventListener('hashchange', route);
 
 // ---------- live updates ----------
-const typing = () => { const a = document.activeElement; return a && (a.tagName === 'INPUT' || a.tagName === 'SELECT'); };
+const typing = () => { const a = document.activeElement; return SLD || a && (a.tagName === 'INPUT' || a.tagName === 'SELECT'); };
 async function refreshPrices(force) {
   try {
     await Engine.refreshLatest();
