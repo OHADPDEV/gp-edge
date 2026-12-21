@@ -61,7 +61,8 @@ const Engine = (() => {
     return { id, low: p.low, high: p.high, buy, sell, hv, lv, vol: hv + lv,
       avgLow: h.avgLowPrice || null, avgHigh: h.avgHighPrice || null, age: Math.max(ageL, ageH), fresh: Math.min(ageL, ageH),
       v1h: (h.highPriceVolume || 0) + (h.lowPriceVolume || 0), v24h: ((d.highPriceVolume || 0) + (d.lowPriceVolume || 0)) / 24,
-      low24: d.avgLowPrice || null, high24: d.avgHighPrice || null };
+      low24: d.avgLowPrice || null, high24: d.avgHighPrice || null,
+      v6h: ((s.highPriceVolume || 0) + (s.lowPriceVolume || 0)) / 6, high6: s.avgHighPrice || null };
   }
 
   const sideMin = (ratePerHour) => (ratePerHour > 0 ? Math.max(MIN_SIDE_MIN, 60 / ratePerHour) : Infinity);
@@ -208,6 +209,8 @@ const Engine = (() => {
   //   surge = trades in the last hour / its usual trades per hour (24h average)
   //   trend = profit now / profit at 24h average prices (below 1 = margin being squeezed)
   //   spike = sell price now / 24h average sell price
+  //   surge6 = trades per hour over the last 6h / usual (the crowd was here recently)
+  //   drop = average sale price last hour / last 6 hours (below 1 = falling)
   function heat(c) {
     const outP = c.outs.map(o => o.p), main = outP.reduce((a, b) => (b.v24h < a.v24h ? b : a));
     const surge = main.v24h > 0 ? main.v1h / main.v24h : 1;
@@ -217,15 +220,19 @@ const Engine = (() => {
     const trend = ok && p24 > 0 ? c.profit / p24 : (p24 <= 0 && c.profit > 0 ? 2 : 1);
     const spike = main.high24 ? main.sell / main.high24 : 1;
     const roi = c.cost > 0 ? c.profit / c.cost : 0;
+    const surge6 = main.v24h > 0 ? main.v6h / main.v24h : 1;
+    const drop = main.avgHigh && main.high6 ? main.avgHigh / main.high6 : 1;
     let tag = '';
-    if ((surge >= 3 && trend < 1) || (spike >= 1.15 && surge >= 1.2) || (surge >= 1.8 && trend < 0.6)) tag = 'lava';
+    if (spike <= 0.88 && drop <= 0.95 && main.v1h >= 5) tag = 'crash';
+    else if ((surge >= 3 && trend < 1) || (spike >= 1.15 && surge >= 1.2) || (surge >= 1.8 && trend < 0.6)) tag = 'lava';
+    else if (surge6 >= 1.6 && surge <= 1.2 && trend >= 0.9) tag = 'cooling';
     else if (surge >= 1.3 && trend >= 0.9) tag = 'hot';
     else if (c.rate < 1 || c.t1 > 240) tag = 'cold';
     else if ((roi >= 0.03 || c.profit >= 5e5) && c.t1 > 20) tag = 'moment';
     else if (roi >= 0.01 && roi <= 0.06 && c.t1 <= 15 && c.rate >= 5 && trend >= 0.8) tag = 'perfect';
-    return { tag, surge, trend, spike, roi };
+    return { tag, surge, trend, spike, roi, surge6, drop };
   }
-  const HEAT_MULT = { lava: 0.4, hot: 1.2, perfect: 1.1, moment: 1, cold: 0.6, '': 1 };
+  const HEAT_MULT = { crash: 0.3, cooling: 1.15, lava: 0.4, hot: 1.2, perfect: 1.1, moment: 1, cold: 0.6, '': 1 };
 
   return { st, init, heat, HEAT_MULT, refreshLatest, refreshVolumes, price, name, limit, tax, calcRecipe, calcFlip, plan, allRecipes, allFlips, byKey, search, history, COMP };
 })();
