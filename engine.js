@@ -7,7 +7,7 @@ const Engine = (() => {
   const API = 'https://prices.runescape.wiki/api/v1/osrs';
   const SHARE = 0.25;          // you can expect to get about 1 in 4 of the trades at your price
   const MIN_SIDE_MIN = 2;      // even liquid items take a couple of minutes per side
-  const st = { map: {}, latest: {}, v1: {}, v6: {}, recipes: [], at: { latest: 0, vol: 0, map: 0 } };
+  const st = { map: {}, latest: {}, v1: {}, v6: {}, v24: {}, recipes: [], at: { latest: 0, vol: 0, map: 0 } };
   const COMP = {
     A: { label: 'Armadylean plates', src: [[11826, 1], [11830, 3], [11828, 4]] },
     B: { label: 'Bandosian components', src: [[11834, 2], [11832, 3]] },
@@ -34,8 +34,8 @@ const Engine = (() => {
   async function loadRecipes() { st.recipes = await (await fetch('data/recipes.json')).json(); }
   async function refreshLatest() { st.latest = (await getJSON('latest')).data; st.at.latest = Date.now(); }
   async function refreshVolumes() {
-    const [a, b] = await Promise.all([getJSON('1h'), getJSON('6h')]);
-    st.v1 = a.data; st.v6 = b.data; st.at.vol = Date.now();
+    const [a, b, c] = await Promise.all([getJSON('1h'), getJSON('6h'), getJSON('24h')]);
+    st.v1 = a.data; st.v6 = b.data; st.v24 = c.data; st.at.vol = Date.now();
   }
   async function init() { await Promise.all([loadMapping(), loadRecipes(), refreshLatest(), refreshVolumes()]); }
 
@@ -51,7 +51,7 @@ const Engine = (() => {
   function price(id) {
     const p = st.latest[id];
     if (!p || p.low == null || p.high == null) return null;
-    const now = Date.now() / 1000, h = st.v1[id] || {}, s = st.v6[id] || {};
+    const now = Date.now() / 1000, h = st.v1[id] || {}, s = st.v6[id] || {}, d = st.v24[id] || {};
     let buy = p.low, sell = p.high;
     if (h.avgLowPrice) buy = Math.max(p.low, Math.min(h.avgLowPrice, p.high));
     if (h.avgHighPrice) sell = Math.min(p.high, Math.max(h.avgHighPrice, p.low));
@@ -59,7 +59,9 @@ const Engine = (() => {
     const hv = perHour(h.highPriceVolume, s.highPriceVolume), lv = perHour(h.lowPriceVolume, s.lowPriceVolume);
     const ageL = now - (p.lowTime || 0), ageH = now - (p.highTime || 0);
     return { id, low: p.low, high: p.high, buy, sell, hv, lv, vol: hv + lv,
-      avgLow: h.avgLowPrice || null, avgHigh: h.avgHighPrice || null, age: Math.max(ageL, ageH), fresh: Math.min(ageL, ageH) };
+      avgLow: h.avgLowPrice || null, avgHigh: h.avgHighPrice || null, age: Math.max(ageL, ageH), fresh: Math.min(ageL, ageH),
+      v1h: (h.highPriceVolume || 0) + (h.lowPriceVolume || 0), v24h: ((d.highPriceVolume || 0) + (d.lowPriceVolume || 0)) / 24,
+      low24: d.avgLowPrice || null, high24: d.avgHighPrice || null };
   }
 
   const sideMin = (ratePerHour) => (ratePerHour > 0 ? Math.max(MIN_SIDE_MIN, 60 / ratePerHour) : Infinity);
@@ -201,5 +203,29 @@ const Engine = (() => {
     return { r5: range(10), r60: range(60), r360: range(360), r1440: range(1440) };
   }
 
-  return { st, init, refreshLatest, refreshVolumes, price, name, limit, tax, calcRecipe, calcFlip, plan, allRecipes, allFlips, byKey, search, history, COMP };
+  // Heat tags. Plain rules of thumb from how busy an item is now compared with its normal day,
+  // and whether its margin is holding or being squeezed by other flippers.
+  //   surge = trades in the last hour / its usual trades per hour (24h average)
+  //   trend = profit now / profit at 24h average prices (below 1 = margin being squeezed)
+  //   spike = sell price now / 24h average sell price
+  function heat(c) {
+    const outP = c.outs.map(o => o.p), main = outP.reduce((a, b) => (b.v24h < a.v24h ? b : a));
+    const surge = main.v24h > 0 ? main.v1h / main.v24h : 1;
+    let p24 = 0, ok = true;
+    for (const o of c.outs) { const hp = o.p.high24 || o.p.sell; p24 += (hp - tax(hp)) * o.qty; }
+    for (const x of c.ins) { const lp = x.p.low24 || x.p.buy; p24 -= lp * x.qty; if (!x.p.low24) ok = false; }
+    const trend = ok && p24 > 0 ? c.profit / p24 : (p24 <= 0 && c.profit > 0 ? 2 : 1);
+    const spike = main.high24 ? main.sell / main.high24 : 1;
+    const roi = c.cost > 0 ? c.profit / c.cost : 0;
+    let tag = '';
+    if ((surge >= 3 && trend < 1) || (spike >= 1.15 && surge >= 1.2) || (surge >= 1.8 && trend < 0.6)) tag = 'lava';
+    else if (surge >= 1.3 && trend >= 0.9) tag = 'hot';
+    else if (c.rate < 1 || c.t1 > 240) tag = 'cold';
+    else if ((roi >= 0.03 || c.profit >= 5e5) && c.t1 > 20) tag = 'moment';
+    else if (roi >= 0.01 && roi <= 0.06 && c.t1 <= 15 && c.rate >= 5 && trend >= 0.8) tag = 'perfect';
+    return { tag, surge, trend, spike, roi };
+  }
+  const HEAT_MULT = { lava: 0.4, hot: 1.2, perfect: 1.1, moment: 1, cold: 0.6, '': 1 };
+
+  return { st, init, heat, HEAT_MULT, refreshLatest, refreshVolumes, price, name, limit, tax, calcRecipe, calcFlip, plan, allRecipes, allFlips, byKey, search, history, COMP };
 })();

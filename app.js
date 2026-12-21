@@ -12,6 +12,11 @@ const ICON = {
   graph: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18M4 16l5-6 4 3 7-8"/></svg>',
   warn: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--red);width:22px;height:22px"><path d="M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg>',
   reset: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--blue);width:22px;height:22px"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>',
+  flame: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2c1 4 5 5.5 5 10.5A5 5 0 0 1 7 12.5c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5 1-9z"/></svg>',
+  flake: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v20M4.9 7l14.2 10M4.9 17 19.1 7M9 3.5 12 6l3-2.5M9 20.5l3-2.5 3 2.5"/></svg>',
+  starS: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>',
+  check: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 5 5 9-10"/></svg>',
+  hour: '<svg class="hi" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12M6 21h12M7 3c0 5 10 5 10 9s-10 4-10 9M17 3c0 5-10 5-10 9"/></svg>',
   refresh: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>',
   chev: (up) => '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--mut)"><path d="' + (up ? 'm6 15 6-6 6 6' : 'm6 9 6 6 6-6') + '"/></svg>'
 };
@@ -96,16 +101,45 @@ function listFor(kind) {
 }
 function picks(kind, ignoreLimits) {
   const bud = budget();
-  const sorts = [(a, b) => b.p.perHour - a.p.perHour, (a, b) => b.p.total - a.p.total, (a, b) => a.c.t1 - b.c.t1];
+  // score = profit per hour, nudged away from flips everyone is on (Too hot) and toward ones still quiet (Hot)
+  const sorts = [(a, b) => b.score - a.score, (a, b) => b.p.total - a.p.total, (a, b) => a.c.t1 - b.c.t1];
+  const hf = S.heatFilter || 'all';
   return listFor(kind)
     .filter((c) => !S.hidden.includes(c.key) && (S.members || !c.members) && c.vol >= S.minVol)
-    .map((c) => ({ c, p: Engine.plan(c, S.time, bud) }))
+    .map((c) => { const p = Engine.plan(c, S.time, bud), h = Engine.heat(c); return { c, p, h, score: p.perHour * Engine.HEAT_MULT[h.tag] }; })
     .filter((x) => x.p.amt > 0 && (ignoreLimits || (x.p.total >= S.minProfit && x.p.loss <= S.maxLoss && (!S.onlySafe || x.c.safe) && (!S.skipTax || x.c.tax <= x.c.profit))))
+    .filter((x) => hf === 'all' || (hf === 'nolava' ? x.h.tag !== 'lava' : x.h.tag === hf))
     .sort(sorts[S.sort] || sorts[0]);
 }
+// The Star is the best by score that is not Too hot; the rest follow by score.
 function bestMoves() {
-  const all = picks('recipes').concat(picks('simple'));
-  return all.sort((a, b) => b.p.perHour - a.p.perHour);
+  const all = picks('recipes').concat(picks('simple')).sort((a, b) => b.score - a.score);
+  const i = all.findIndex((x) => x.h.tag !== 'lava');
+  if (i > 0) all.unshift(all.splice(i, 1)[0]);
+  if (all[0]) all[0].star = true;
+  return all;
+}
+const HEAT = {
+  lava: { l: 'Too hot', d: 'Everyone is on it: trades way above normal or the price just spiked. Margins get crushed fast.' },
+  hot: { l: 'Hot', d: 'Picking up speed and the margin is still holding. Get in before the crowd does.' },
+  cold: { l: 'Cold', d: 'Good margin, but it barely trades. Can sit for hours.' },
+  moment: { l: 'Perfect moment', d: 'Big margin, needs a bit of patience to fill.' },
+  perfect: { l: 'Perfect', d: 'Nice margin, moves fast. Easy money.' },
+  star: { l: 'Star', d: 'The best move right now for your GP, time and limits.' }
+};
+function heatTag(tag) {
+  if (!tag || !HEAT[tag]) return '';
+  const ic = { lava: ICON.flame, hot: ICON.flame, cold: ICON.flake, star: ICON.starS, perfect: ICON.check, moment: ICON.hour }[tag] || '';
+  return '<span class="tag ht ht-' + tag + '">' + ic + HEAT[tag].l + '</span>';
+}
+function heatWhy(h) {
+  const bits = [];
+  if (h.surge >= 1.3) bits.push('trading ' + h.surge.toFixed(1) + 'x its normal pace');
+  else if (h.surge < 0.7) bits.push('trading slower than usual (' + h.surge.toFixed(1) + 'x)');
+  if (h.trend < 0.9) bits.push('margin ' + Math.round((1 - h.trend) * 100) + '% thinner than its 24h average');
+  else if (h.trend > 1.1 && h.trend < 5) bits.push('margin ' + Math.round((h.trend - 1) * 100) + '% wider than its 24h average');
+  if (h.spike >= 1.05) bits.push('price ' + Math.round((h.spike - 1) * 100) + '% above its 24h average');
+  return bits.length ? 'Now: ' + bits.join(', ') + '.' : 'Now: normal pace, margin steady.';
 }
 function howTo(c) {
   if (c.kind === 'flip') return 'Simple flip: buy low, sell high';
@@ -146,8 +180,9 @@ function liveLine() {
   return '<div class="live"><span class="dot ' + cls + '"></span>Live prices · ' + ago(age) + '</div>';
 }
 function pickCard(x) {
-  const c = x.c, p = x.p, fullLim = c.limit && p.amt >= c.limit;
-  return '<a class="item" href="#/item/' + c.key + '">' +
+  const c = x.c, p = x.p, fullLim = c.limit && p.amt >= c.limit, tag = x.h ? x.h.tag : '';
+  return '<a class="item' + (tag ? ' h-' + tag : '') + '" href="#/item/' + c.key + '">' +
+    (tag ? '<div class="tags">' + heatTag(tag) + '</div>' : '') +
     '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(c.name) + '</div><div class="s mut">' + esc(howTo(c)) + '</div></div>' +
     '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + p.amt + (c.limit ? ' of ' + c.limit : '') + ' in ' + (S.time >= 1440 ? '4h' : TIMES.find((t) => t[0] === S.time)[1]) + '</div></div></div>' +
     '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
@@ -197,7 +232,7 @@ function vNow() {
   const top = best[0];
   if (top) {
     const c = top.c, p = top.p;
-    h += '<section class="card hero" aria-label="Best move now"><div class="row"><span class="s gold" style="font-weight:600;letter-spacing:.6px;text-transform:uppercase">Best move now</span><span class="tag fit">Fits your limits</span></div>' +
+    h += '<section class="card hero starcard" aria-label="Star: best move now"><div class="row"><span class="tags">' + heatTag('star') + (top.h.tag ? heatTag(top.h.tag) : '') + '</span><span class="tag fit">Fits your limits</span></div>' +
       '<div><h2 style="font:700 1.35rem \'Space Grotesk\',sans-serif">' + esc(c.name) + '</h2><div class="m mut">' + esc(howTo(c)) + '</div></div>' +
       '<div class="grid3"><div class="cell"><div class="k">Buy' + (c.ins.length > 1 ? ' all ' + c.ins.length : '') + '</div><div class="v">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell</div><div class="v">' + F(c.sell) + '</div></div><div class="cell"><div class="k">GE tax</div><div class="v">' + F(c.tax) + '</div></div></div>' +
       '<div class="row end" style="border-top:1px solid var(--line);padding-top:12px"><div><div class="s mut">' + p.amt + (c.limit ? ' of ' + c.limit : '') + ' in your ' + timeWords(S.time) + '</div><div class="big g" style="font-size:1.75rem">' + FS(p.total) + '</div></div>' +
@@ -228,7 +263,8 @@ function vFlips() {
     chipRow('Time I have (buy to sell)', TIMES, S.time, 'time') +
     chipRow('Min profit per trade', [[5e4, '50k'], [1e5, '100k'], [2.5e5, '250k'], [5e5, '500k'], [1e6, '1m']], S.minProfit, 'minp') +
     chipRow('Max loss if stuck', [[1e6, '1m'], [5e6, '5m'], [2e7, '20m'], [1e15, 'Any']], S.maxLoss, 'maxl') +
-    chipRow('Sort by', [[0, 'Profit per hour'], [1, 'Total profit'], [2, 'Fastest']], S.sort, 'sort') + '</section>';
+    chipRow('Sort by', [[0, 'Best for me'], [1, 'Total profit'], [2, 'Fastest']], S.sort, 'sort') +
+    chipRow('Tags', [['all', 'All'], ['nolava', 'No too hot'], ['hot', 'Hot'], ['perfect', 'Perfect'], ['moment', 'Perfect moment'], ['cold', 'Cold']], S.heatFilter || 'all', 'heatf') + '</section>';
   const rows = picks(UI.tab);
   h += '<p class="s mut" style="margin:0;line-height:1.4"><span class="num" style="color:var(--tx)">' + rows.length + '</span> fit. Profit shown is what you can really do in <span style="color:var(--tx)">' + timeWords(S.time) + '</span>, from how fast each item trades.</p>';
   if (!rows.length) h += '<div class="empty">' + (UI.tab === 'favs' && !S.favs.length ? 'No favourites yet. Tap the star on any item to add it.' : 'Nothing fits right now. Give it more time, lower the min profit or allow a bigger loss.') + '</div>';
@@ -247,6 +283,7 @@ function vItem(key) {
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
   h += '<div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
   if (!p0) return h + '<div class="err">No recent trades for this item in the live feed.</div>';
+  if (c) { const hh = Engine.heat(c); if (hh.tag) h += '<section class="card h-' + hh.tag + '"><div class="tags">' + heatTag(hh.tag) + '</div><p class="m soft" style="margin:0;line-height:1.45">' + HEAT[hh.tag].d + '</p><p class="note" style="margin:0">' + heatWhy(hh) + '</p></section>'; else h += '<p class="note" style="margin:0">' + heatWhy(hh) + '</p>'; }
   // price range + chart
   const H = UI.hist[id], rk = ['r5', 'r60', 'r360', 'r1440'][UI.range], R = H ? H[rk] : null;
   h += '<section class="card" aria-label="Price range"><div class="row"><h2>Real price range' + (c && c.kind === 'recipe' ? ': ' + esc(Engine.name(id)) : '') + '</h2><div class="seg in">' +
@@ -404,6 +441,8 @@ function vSettings() {
       '<p class="note" style="margin:0">Other alerts still arrive during quiet hours, but silently.</p>';
   }
   h += '</section>';
+  h += '<section class="card" aria-label="Tag guide" style="gap:8px"><h2>What the tags mean</h2>' + ['star', 'hot', 'perfect', 'moment', 'cold', 'lava'].map((k) => '<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">' + heatTag(k) + '<span class="s soft" style="line-height:1.4">' + HEAT[k].d + '</span></div>').join('') +
+    '<p class="note" style="margin:0">Best for me sorting pushes Too hot flips down and Hot ones up, so you get in before the crowd. Rules of thumb from the last hour vs the last 24 hours.</p></section>';
   h += '<section class="card" aria-label="Display"><h2>Display</h2>' +
     chips('Numbers', [['short', '2.34m'], ['full', '2,340,000']], S.numFmt, 'numFmt') +
     chips('Profit shows as', [['num', 'Numbers'], ['graph', 'Graph']], S.view, 'view') +
@@ -487,6 +526,7 @@ const ACT = {
   minp: (el) => { S.minProfit = +el.dataset.v; save(); render(); },
   maxl: (el) => { S.maxLoss = +el.dataset.v; save(); render(); },
   sort: (el) => { S.sort = +el.dataset.v; save(); render(); },
+  heatf: (el) => { S.heatFilter = el.dataset.v; save(); render(); },
   back: () => { if (history.length > 1) history.back(); else location.hash = '#/flips'; },
   fav: (el) => { const k = el.dataset.k, i = S.favs.indexOf(k); if (i >= 0) S.favs.splice(i, 1); else S.favs.push(k); save(); render(); toast(i >= 0 ? 'Removed from favourites' : 'Added to favourites'); },
   hide: (el) => { const k = el.dataset.k; if (!S.hidden.includes(k)) S.hidden.push(k); save(); toast('Hidden. Show it again in Settings, My data.'); ACT.back(); },
