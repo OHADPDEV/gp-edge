@@ -6,6 +6,7 @@ const ICON = {
   clock: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   back: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
   star: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 14.2A8.5 8.5 0 1 1 9.8 3.5a6.8 6.8 0 0 0 10.7 10.7z"/></svg>',
   search: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
   cal: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" style="stroke:var(--gold)"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>',
   hash: '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></svg>',
@@ -330,7 +331,7 @@ function noTopicCard(what) {
   return '<div class="card"><h2>Connect your phone chat</h2><p class="m soft" style="margin:0;line-height:1.45">' + what + ' comes from the watcher on your PC. Add your ntfy channel name in Settings once.</p><a class="btn" href="#/settings">Open Settings</a></div>';
 }
 
-const wrench = () => favLink() + '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>';
+const wrench = () => nightLink() + favLink() + '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>';
 // ---------- profit meters: drag between buying instantly and buying with an offer ----------
 // The main meter moves every item together; each item row has its own meter to fine-tune one piece.
 // Profit each = profit at offer prices - what you pay above the offer price for each item.
@@ -427,6 +428,48 @@ function cardParts(c, p, force) {
   if (slowest < 5) facts.push('<span class="tag bad">One item barely trades (' + (Math.round(slowest * 10) / 10) + '/hr)</span>');
   if (c.instantProfit != null && c.instantProfit > 0) facts.push('<span class="tag safe">Still profits if you sell instantly</span>');
   h += '<div class="tags" style="margin-top:4px">' + facts.join('') + '</div>' + (multi ? '<p class="xs mut" style="margin:2px 0 0">Drag the big bar to move every offer together, or an item\'s own bar to change just that one.</p>' : '') + '</div>';
+  return h;
+}
+// ---------- overnight ----------
+const nightLink = () => '<a class="back nightlink' + (UI.route === 'night' ? ' on' : '') + '" href="#/night" aria-label="Overnight offers">' + ICON.moon + '</a>';
+const nightCfg = () => (S.bed == null ? 23 : S.bed) + ':' + (S.wake == null ? 8 : S.wake) + ':' + (S.members ? 1 : 0);
+let nightPaintT = 0;
+const nightTick = () => { if (UI.route !== 'night' || typing() || SLD) return; const now = Date.now(); if (now - nightPaintT > 700 || Night.st.status === 'ready') { nightPaintT = now; render(); } };
+// a typical day for this item: price by hour, night shaded, morning (sell time) in gold
+function dayShape(r) {
+  const s = r.shape, ok = s.filter((v) => v != null); if (ok.length < 12) return '';
+  const mn = Math.min(...ok), mx = Math.max(...ok), sp = mx - mn || 1, W = 240, H = 44, x = (i) => i * (W / 23), y = (v) => H - 4 - (v - mn) / sp * (H - 10);
+  const bed = S.bed == null ? 23 : S.bed, wake = S.wake == null ? 8 : S.wake;
+  const band = (a, b, cls) => (a <= b ? '<rect class="' + cls + '" x="' + x(a) + '" y="0" width="' + (x(b) - x(a)) + '" height="' + H + '"/>' : band(a, 23, cls) + band(0, b, cls));
+  let d = ''; s.forEach((v, i) => { if (v != null) d += (d ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(v).toFixed(1); });
+  return '<svg class="dayshape" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-hidden="true">' + band(bed, wake, 'nb') + band(wake, Math.min(23, wake + 3), 'mb') + '<path d="' + d + '"/></svg>' +
+    '<div class="row xs mut"><span>00:00</span><span>a typical day: night shaded, morning in gold</span><span>23:00</span></div>';
+}
+function nightCard(r, i) {
+  const k = 'i' + r.id, win = Math.round(r.win * 100);
+  return '<a class="item night" href="#/item/' + k + '"><div class="tags"><span class="rk">#' + (i + 1) + '</span><span class="tag ' + (win >= 70 ? 'safe' : '') + '">Worked ' + win + '% of nights</span>' + qstar('f' + r.id) + '</div>' +
+    '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(r.n) + '</div><div class="s mut">Dips ~' + (r.dip * 100).toFixed(1) + '% at night, ' + F(r.nv) + ' trade overnight</div></div>' +
+    '<div style="flex:none;text-align:right"><div class="pf g">' + FS(r.total) + '</div><div class="xs mut">for ' + F(r.qty) + ' (' + FS(r.each) + ' each)</div></div></div>' +
+    '<div class="grid3"><div class="cell"><div class="k">Buy offer tonight</div><div class="v m">' + full(r.bid) + '</div></div><div class="cell"><div class="k">Sell in the morning</div><div class="v m">' + full(r.sell) + '</div></div><div class="cell"><div class="k">Bad morning</div><div class="v m ' + (r.worst >= 0 ? 'g' : 'r') + '">' + FS(r.worst * r.qty) + '</div><div class="xs mut">sell at ' + F(r.low) + '</div></div></div>' +
+    dayShape(r) + '<div class="xs mut">Learned from the last ' + r.nights + ' nights · buy offer fills on ~' + Math.round(r.fill * 100) + '% of them · limit ' + F(r.lim) + '</div></a>';
+}
+function vNight() {
+  const N = Night.st, cfg = nightCfg();
+  Night.ensure(cfg, nightTick);
+  let h = '<div class="top"><div><h1>Overnight</h1>' + liveLine() + '</div><div class="tr">' + wrench() + '</div></div>';
+  h += '<section class="card nightintro"><div class="row top-al"><div><h2 style="margin:0">Buy low while you sleep</h2><p class="s mut" style="margin:4px 0 0;line-height:1.45">Busy items that dip at night (bots dumping, a quiet market) and come back by morning. Put the buy offers in before bed, sell when you wake up.</p></div><div class="moonbig" aria-hidden="true">' + ICON.moon + '</div></div>' +
+    '<div class="grid2"><div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">I go to bed</span><div class="chips">' + [[22, '22:00'], [23, '23:00'], [0, '00:00'], [1, '01:00'], [2, '02:00']].map(([v, l]) => '<button class="chip ' + ((S.bed == null ? 23 : S.bed) === v ? 'on' : '') + '" data-act="bed" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>' +
+    '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">I wake up</span><div class="chips">' + [[6, '06:00'], [7, '07:00'], [8, '08:00'], [9, '09:00'], [10, '10:00']].map(([v, l]) => '<button class="chip ' + ((S.wake == null ? 8 : S.wake) === v ? 'on' : '') + '" data-act="wake" data-v="' + v + '">' + l + '</button>').join('') + '</div></div></div></section>';
+  if (N.status === 'loading') {
+    const p = N.total ? N.done / N.total : 0;
+    h += '<section class="card"><div class="row"><h2 style="margin:0">Data loading</h2><span class="num gold">' + Math.round(p * 100) + '%</span></div><div class="wl load"><span style="width:' + (p * 100).toFixed(1) + '%"></span></div>' +
+      '<p class="s mut" style="margin:0">Reading the last 15 days of hourly prices for the ' + N.total + ' busiest items: ' + N.done + ' done, about ' + T(Math.max(0.1, Night.left() / 60)).replace(' min', ' min') + ' left. Picks appear below as they pass every check.</p></section>';
+  }
+  const res = N.res || [];
+  if (N.status === 'ready') h += '<p class="s mut" style="margin:0"><span class="num" style="color:var(--tx)">' + res.length + '</span> overnight picks for ' + String(S.bed == null ? 23 : S.bed).padStart(2, '0') + ':00 to ' + String(S.wake == null ? 8 : S.wake).padStart(2, '0') + ':00. Checked ' + ago((Date.now() - N.at) / 1000) + ', checks again every 6 hours. <button class="linkbtn" data-act="nightRe">Check now</button></p>';
+  if (N.status === 'ready' && !res.length) h += '<div class="empty">No item passed every check for these hours right now. Try other bed or wake-up times, or check again later.</div>';
+  h += '<div class="list">' + res.slice(0, 25).map(nightCard).join('') + '</div>';
+  h += '<p class="note" style="text-align:center">Patterns from recent nights, not a promise. "Worked" means the buy offer would have filled and the morning price sold for a profit after tax. Offer amount is kept to about 15% of what trades overnight so it can really fill.</p>';
   return h;
 }
 // ---------- favourites ----------
@@ -998,7 +1041,7 @@ function vSettings() {
 // ---------- router + render ----------
 function render() {
   const v = $('#view');
-  const fn = { now: vNow, combine: () => vList('combine'), flips: () => vList('flips'), skilling: () => vList('skilling'), item: () => vItem(UI.arg), trades: vTrades, favs: vFavs, settings: vSettings, stuck: () => vStuck(+UI.arg), rescue: () => vRescue(UI.arg) }[UI.route] || vNow;
+  const fn = { now: vNow, combine: () => vList('combine'), flips: () => vList('flips'), skilling: () => vList('skilling'), item: () => vItem(UI.arg), trades: vTrades, favs: vFavs, night: vNight, settings: vSettings, stuck: () => vStuck(+UI.arg), rescue: () => vRescue(UI.arg) }[UI.route] || vNow;
   try { v.innerHTML = fn(); initSliders(); rollNumbers(); UI.fresh = false; } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
   const navOn = UI.route === 'item' ? ((Engine.byKey(UI.arg) || {}).cat || '') : ['stuck', 'rescue'].includes(UI.route) ? 'trades' : UI.route;
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === navOn));
@@ -1061,6 +1104,9 @@ const ACT = {
   period: (el) => { UI.period = +el.dataset.i; UI.picker = UI.period === 4; render(); },
   view: (el) => { S.view = el.dataset.v; save(); render(); },
   detail: (el) => { S.detail = el.dataset.v; save(); render(); },
+  bed: (el) => { S.bed = +el.dataset.v; save(); render(); },
+  wake: (el) => { S.wake = +el.dataset.v; save(); render(); },
+  nightRe: () => { Night.run(nightCfg(), nightTick); render(); },
   slReset: (el) => { delete UI.slide[el.dataset.k]; slPaint(el.dataset.k); },
   editStack: () => { UI.editStack = !UI.editStack; render(); if (UI.editStack) { const i = $('[data-act-change=stack]'); if (i) i.focus(); } },
   placed: (el) => startAdd(el.dataset.k),

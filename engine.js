@@ -41,6 +41,7 @@ const Engine = (() => {
     const [a, b, c] = await Promise.all([getJSON('1h'), getJSON('6h'), getJSON('24h')]);
     st.v1 = a.data; st.v6 = b.data; st.v24 = c.data; st.at.vol = Date.now();
   }
+  async function series(id, step) { return (await getJSON('timeseries?id=' + id + '&timestep=' + step)).data || []; }
   async function init() { await Promise.all([loadMapping(), loadRecipes(), refreshLatest(), refreshVolumes()]); }
 
   const name = (id) => (st.map[id] ? st.map[id][0] : 'Item ' + id);
@@ -266,5 +267,5 @@ const Engine = (() => {
   }
   const HEAT_MULT = { crash: 0.3, cooling: 1.15, lava: 0.4, hot: 1.2, perfect: 1.1, moment: 1, cold: 0.6, '': 1 };
 
-  return { st, init, heat, HEAT_MULT, compSource, rescue, sideMin, refreshLatest, refreshVolumes, price, name, limit, tax, calcRecipe, calcFlip, plan, allRecipes, allFlips, byKey, search, history, COMP };
+  return { st, init, heat, HEAT_MULT, compSource, rescue, sideMin, refreshLatest, refreshVolumes, price, name, limit, tax, calcRecipe, calcFlip, plan, allRecipes, allFlips, byKey, search, history, series, members, COMP };
 })();

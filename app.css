@@ -248,3 +248,14 @@ a.set{color:inherit;text-decoration:none}
 @media (prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
 .pf.g{color:var(--green)}
 .card.offer .grid3 .v{font-size:.84rem;white-space:nowrap;letter-spacing:-.2px}
+/* v12 overnight */
+.nightlink.on{color:#F5C451}.nightlink.on svg{fill:#F5C451}
+.nightintro{background:linear-gradient(160deg,#141A2E,#0E1020 70%);border-color:#2B3560}
+.moonbig{flex:none;width:52px;height:52px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 35% 35%,#2B3560,#141A2E);box-shadow:0 0 24px #F5C45133}
+.moonbig svg{width:30px;height:30px;fill:#F5C451;stroke:#F5C451;stroke-width:1;animation:moonglow 4s ease-in-out infinite}
+@keyframes moonglow{50%{filter:drop-shadow(0 0 6px #F5C451aa)}}
+.item.night{border-color:#2B3560;background:linear-gradient(180deg,#121628,var(--s1,#17130D) 60%)}
+.dayshape{width:100%;height:44px;display:block;border-radius:6px;background:#0B0E1A}
+.dayshape path{fill:none;stroke:#F5C451;stroke-width:1.6;vector-effect:non-scaling-stroke}
+.dayshape .nb{fill:#33428A77}.dayshape .mb{fill:#E2B04A40}
+.wl.load{background:var(--line2)}.wl.load span{background:linear-gradient(90deg,#8CC4FF,#F5C451);transition:width .4s}
