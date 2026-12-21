@@ -260,14 +260,14 @@ function pickCard(x) {
     return '<a class="item' + (tag ? ' h-' + tag : '') + '" href="#/item/' + c.key + '">' + head +
       '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(parts.map((y) => y.label.replace(/ \(buy .*\)$/, '')).join(' + ')) + '</div></div>' +
       '<div style="flex:none;text-align:right"><div class="pf">' + FS(hi) + '</div><div class="xs mut">profit each</div></div></div>' +
-      rangeBar(c, p, 'each') +
+      rangeBar(c, p, 'each') + cardParts(c, p) +
       '<div class="grid3"><div class="cell"><div class="k">Parts cost</div><div class="v m">' + F(c.cost) + '</div><div class="xs mut">to ' + F(c.costHigh) + ' instantly</div></div><div class="cell"><div class="k">Sells for</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">' + possible(c, p).replace(' of ' + F(c.limit), '') + '</div><div class="v m g">' + FS(p.total) + '</div></div></div>' +
       '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell' + (lp ? ' · max ' + lp.n + ' every 4h (' + esc(Engine.name(lp.x.id)) + ' limit)' : '') + '</span></div>' +
       '<div class="tags">' + guardTags(x) + (c.req ? '<span class="tag">' + esc(c.req) + '</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') + '<span class="tag">If stuck ' + F(-p.loss) + '</span></div></a>';
   }
   return '<a class="item' + (tag ? ' h-' + tag : '') + '" href="#/item/' + c.key + '">' + head +
     '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(howTo(c)) + '</div></div>' +
-    '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + possible(c, p) + '</div></div></div>' + rangeBar(c, p, 'total') +
+    '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + possible(c, p) + '</div></div></div>' + rangeBar(c, p, 'total') + cardParts(c, p) +
     '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
     (c.cat === 'skilling' ? '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.playEach * (c.limit || p.amt)) + ' of play</b> for all ' + F(c.limit || p.amt) + (c.limit ? ' (buy limit)' : '') + ' · ' + FS(c.profit / c.playEach * 60) + ' per hour of play' + (c.runeCost ? ' · runes counted' : '') + '</span></div>'
       : '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · ' + (fullLim || !c.limit ? 'whole buy limit fits' : 'all ' + c.limit + ' would take ~' + T(p.fullMin)) + '</span></div>') +
@@ -337,6 +337,32 @@ document.addEventListener('pointerup', slideEnd);
 document.addEventListener('pointercancel', slideEnd);
 // a tap on the slider must not open the item
 document.addEventListener('click', (e) => { if (e.target.closest('[data-slide]')) { e.preventDefault(); e.stopPropagation(); } }, true);
+// ---------- card details: every item in the trade, its buy range and the most you can pay ----------
+function cardParts(c, p) {
+  if (S.detail === 'simple' || !c.ins) return '';
+  const parts = c.ins.filter((x) => !x.rune && x.p);
+  let oldest = 0, slowest = Infinity;
+  const row = (x, sell) => {
+    const q = sell ? 1 : x.qty || 1, pp = x.p;
+    oldest = Math.max(oldest, pp.age || 0); slowest = Math.min(slowest, pp.vol || 0);
+    const nm = esc(String(x.label).replace(/ \(buy .*\)$/, '')) + (q !== 1 ? ' <span class="mut">×' + (Math.round(q * 100) / 100) + '</span>' : '');
+    if (sell) return '<div class="pr"><div class="pn"><span class="side s">SELL</span>' + nm + '</div><div class="pv"><b>' + F(x.unit) + '</b></div>' +
+      '<div class="pdt">instant ' + F(pp.low) + ' · tax ' + F(x.tax || 0) + ' · traded ' + ago(pp.fresh) + '</div></div>';
+    const max = x.unit + c.profit / q, lo = Math.min(pp.low, x.unit);
+    return '<div class="pr"><div class="pn"><span class="side b">BUY</span>' + nm + '</div><div class="pv"><b>' + F(lo) + (F(x.unit) !== F(lo) ? ' – ' + F(x.unit) : '') + '</b></div>' +
+      '<div class="pdt">instant ' + F(pp.high) + ' · <span class="' + (max > pp.high ? 'g' : 'r') + '">max ' + F(max) + '</span>' + (Engine.limit(x.id) ? ' · limit ' + F(Engine.limit(x.id)) : '') + ' · traded ' + ago(pp.fresh) + '</div></div>';
+  };
+  let h = '<div class="parts">' + parts.map((x) => row(x)).join('') + (c.outs || []).filter((x) => x.p).map((x) => row(x, true)).join('');
+  if (c.runeCost) h += '<div class="pdt" style="padding:2px 0 0">Runes ~' + F(c.runeCost) + ' each, already counted</div>';
+  if (c.fee) h += '<div class="pdt" style="padding:2px 0 0">NPC fee ' + F(c.fee) + ', already counted</div>';
+  const roi = c.cost ? c.profit / c.cost * 100 : 0;
+  const facts = ['<span class="tag">' + roi.toFixed(roi < 1 ? 2 : 1) + '% return</span>'];
+  if (oldest > 1800) facts.push('<span class="tag bad">A price is ' + T(oldest / 60) + ' old, check in game</span>');
+  if (slowest < 5) facts.push('<span class="tag bad">One item barely trades (' + (Math.round(slowest * 10) / 10) + '/hr)</span>');
+  if (c.instantProfit != null && c.instantProfit > 0) facts.push('<span class="tag safe">Still profits if you sell instantly</span>');
+  h += '<div class="tags" style="margin-top:4px">' + facts.join('') + '</div></div>';
+  return h;
+}
 // ---------- favourites ----------
 const favLink = () => '<a class="back favlink' + (UI.route === 'favs' ? ' on' : '') + '" href="#/favs" aria-label="Favourites (' + S.favs.length + ')">' + ICON.star + (S.favs.length ? '<span class="cnt">' + S.favs.length + '</span>' : '') + '</a>';
 // small star on cards and trade rows: add or remove without opening the item
@@ -867,7 +893,8 @@ function vSettings() {
     chips('Hide items that trade slower than', [[0, 'Any'], [10, '10/hr'], [50, '50/hr'], [200, '200/hr']], S.minVol, 'minVol') +
     '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Account</span><div class="seg in"><button class="' + (S.members ? 'on' : '') + '" data-act="setv" data-k="members" data-v="1">Members (8 slots)</button><button class="' + (!S.members ? 'on' : '') + '" data-act="setv" data-k="members" data-v="0">Free (3 slots)</button></div></div>' +
     sw('onlySafe', S.onlySafe, 'Only safe flips', 'Hide trades that lose money if you sell instantly') +
-    sw('skipTax', S.skipTax, 'Skip tax-heavy items', 'Hide items where the GE tax is bigger than your profit') + '</section>';
+    sw('skipTax', S.skipTax, 'Skip tax-heavy items', 'Hide items where the GE tax is bigger than your profit') +
+    '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Cards show</span><div class="seg in">' + [['full', 'Full details'], ['simple', 'Simple']].map(([v, l]) => '<button class="' + ((S.detail || 'full') === v ? 'on' : '') + '" data-act="detail" data-v="' + v + '">' + l + '</button>').join('') + '</div><span class="xs mut">Full lists every item with its buy range and the most you can pay. Simple hides that once you know the trades.</span></div></section>';
   h += '<section class="card" aria-label="Alerts" style="gap:0"><h2 style="margin-bottom:4px">Alerts (sent by your PC to the ntfy app)</h2>' +
     sw('fill', S.alerts.fill, 'Bought or sold', 'With price, tax and profit or loss', 'alerts') +
     sw('slow', S.alerts.slow, 'Offer not filling', 'After 15 min, with a price that fills now', 'alerts') +
@@ -964,6 +991,7 @@ const ACT = {
   picker: () => { UI.picker = !UI.picker; render(); },
   period: (el) => { UI.period = +el.dataset.i; UI.picker = UI.period === 4; render(); },
   view: (el) => { S.view = el.dataset.v; save(); render(); },
+  detail: (el) => { S.detail = el.dataset.v; save(); render(); },
   editStack: () => { UI.editStack = !UI.editStack; render(); if (UI.editStack) { const i = $('[data-act-change=stack]'); if (i) i.focus(); } },
   placed: (el) => startAdd(el.dataset.k),
   tab: (el) => { UI.tab = el.dataset.v; render(); },
