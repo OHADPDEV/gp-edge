@@ -259,3 +259,6 @@ a.set{color:inherit;text-decoration:none}
 .dayshape path{fill:none;stroke:#F5C451;stroke-width:1.6;vector-effect:non-scaling-stroke}
 .dayshape .nb{fill:#33428A77}.dayshape .mb{fill:#E2B04A40}
 .wl.load{background:var(--line2)}.wl.load span{background:linear-gradient(90deg,#8CC4FF,#F5C451);transition:width .4s}
+/* v13 part-filled offers */
+.prog{height:6px;border-radius:3px;background:var(--line2);overflow:hidden}.prog span{display:block;height:100%;background:linear-gradient(90deg,#7CB8FF,#E2B04A)}
+.partf{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--gold2,#C99A3B);border-radius:12px;background:#E2B04A0d}

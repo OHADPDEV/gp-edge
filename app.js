@@ -947,15 +947,16 @@ function vTrades() {
         else status += o.p <= p.high ? ' · should sell soon (buyers pay ' + F(p.high) + ')' : ' · above the market, buyers pay ' + F(p.high);
       }
       return '<div class="item"><div class="row top-al"><div><div class="xs" style="font-weight:700;letter-spacing:.5px;color:' + (buy ? 'var(--blue)' : 'var(--gold)') + '">' + (buy ? 'BUYING' : 'SELLING') + ' · #' + o.i + '</div><div class="nm">' + esc(o.n) + '</div></div>' +
-        '<div style="text-align:right"><div class="num" style="font-weight:600">' + full(o.p) + '</div><div class="xs mut">' + o.q + ' wanted</div></div></div>' +
+        '<div style="text-align:right"><div class="num" style="font-weight:600">' + full(o.p) + '</div><div class="xs mut">' + full(o.q) + ' wanted</div></div></div>' +
+        (o.g > 0 ? '<div class="prog"><span style="width:' + Math.min(100, o.g / o.q * 100).toFixed(1) + '%"></span></div><div class="xs" style="color:var(--gold2)">' + full(o.g) + ' of ' + full(o.q) + (buy ? ' bought, already in what you hold' : ' sold, profit already counted') + '</div>' : '') +
         '<div class="row s soft"><span>' + esc(status) + '</span><span class="tag" style="flex:none">' + (o.src === 'dink' ? 'RuneLite: exact' : 'Price watch') + '</span></div>' +
-        '<div class="btns"><button class="btn ghost small" data-act="done" data-i="' + o.i + '">It filled</button><a class="btn ghost small" href="#/stuck/' + o.it + '">Stuck?</a><button class="btn danger small" data-act="cancel" data-i="' + o.i + '">Cancel</button>' + qstar('f' + o.it) + '</div></div>';
+        (UI.partOf === o.i ? partForm(o) : '') + '<div class="btns">' + (buy ? '<button class="btn small" data-act="partOpen" data-i="' + o.i + '">Bought some</button>' : '') + '<button class="btn ghost small" data-act="done" data-i="' + o.i + '">' + (buy ? 'All bought' : 'It filled') + '</button><a class="btn ghost small" href="#/stuck/' + o.it + '">Stuck?</a><button class="btn danger small" data-act="cancel" data-i="' + o.i + '">Cancel</button>' + qstar('f' + o.it) + '</div></div>';
     }).join('');
   } else {
     if (!recent.length) h += '<div class="empty">No sales yet.</div>';
     h += recent.map((c) => '<div class="item" style="flex-direction:row;justify-content:space-between;align-items:center"><div style="min-width:0"><div class="nm">' + esc(c.n) + '</div><div class="s mut">Sold ' + c.q + ' at ' + F(c.p) + ' · tax ' + F(c.tx) + (c.e ? ' · likely' : '') + '</div></div>' +
       '<div style="text-align:right;flex:none"><div class="num ' + (c.pr == null ? '' : c.pr >= 0 ? 'g' : 'r') + '" style="font-weight:700">' + (c.pr == null ? 'cost?' : FS(c.pr)) + '</div><div class="xs mut">' + hhmm(c.t) + '</div></div>' + qstar(keyByName(c.n)) + '</div>').join('');
-    if (recent.some((c) => c.pr == null)) h += '<p class="note">"cost?" means the watcher does not know what you paid. Send what you hold with + Add trade (I already own it) to count profit next time.</p>';
+    if (recent.some((c) => c.pr == null)) h += '<p class="note">"cost?" means the watcher does not know what you paid. Next time add it with + Add trade, I bought it, and I will count the profit.</p>';
   }
   const slots = S.members ? 8 : 3, used = open.length;
   h += '<section class="card" aria-label="GE slots"><div class="row"><h2>GE slots</h2><span class="num s soft">' + used + ' of ' + slots + ' in use</span></div><div style="display:grid;grid-template-columns:repeat(' + slots + ',1fr);gap:5px">' +
@@ -963,19 +964,25 @@ function vTrades() {
   const buys = {}; for (const b of st.buys || []) { const k = b.it; if (!buys[k]) buys[k] = { n: b.n, q: 0, t: b.t, it: k }; buys[k].q += b.q; buys[k].t = Math.min(buys[k].t, b.t); }
   const bl = Object.values(buys);
   if (bl.length) h += '<section class="card" aria-label="Buy limits"><h2>Buy limits (reset 4 hours after buying)</h2>' + bl.map((b) => { const lim = Engine.limit(b.it), left = (b.t + 14400 - now) / 60; return '<div class="set"><div><div class="t">' + esc(b.n) + '</div><div class="d">' + b.q + (lim ? ' of ' + lim : '') + ' used' + (lim ? ' · ' + Math.max(0, lim - b.q) + ' left now' : '') + '</div></div><div style="text-align:right"><div class="num m b" style="font-weight:600">' + (left > 0 ? 'in ' + T(left) : 'ready') + '</div><div class="xs mut">at ' + hhmm(b.t + 14400) + '</div></div></div>'; }).join('') + '</section>';
-  if ((st.hold || []).length) h += '<section class="card" aria-label="What you hold"><h2>What you hold</h2>' + st.hold.map((x) => '<div class="set"><div><div class="t">' + esc(x.n) + '</div><div class="num s soft">' + (Math.round(x.q * 100) / 100) + ' · avg ' + F(x.c) + '</div></div><div style="display:flex;align-items:center;gap:4px;flex:none">' + qstar('f' + x.k) + '<a class="btn ghost small" href="#/stuck/' + x.k + '">Stuck?</a></div></div>').join('') + '<p class="note" style="margin:0">Only bought part of a set, or something will not sell? Tap Stuck? and I will tell you the best way out.</p></section>';
+  if ((st.hold || []).length) h += '<section class="card" aria-label="What you hold"><h2>What you hold</h2>' + st.hold.map((x) => '<div class="set"><div><div class="t">' + esc(x.n) + '</div><div class="num s soft">' + (Math.round(x.q * 100) / 100) + ' · avg ' + F(x.c) + '</div></div><div style="display:flex;align-items:center;gap:4px;flex:none">' + qstar('f' + x.k) + '<a class="btn ghost small" href="#/stuck/' + x.k + '">Stuck?</a></div></div>').join('') + '<p class="note" style="margin:0">When these sell, I close them with the profit and add it to your total. Only bought part of a set, or something will not sell? Tap Stuck? and I will tell you the best way out.</p></section>';
   h += '<p class="note" style="text-align:center">Updated ' + (st.at ? ago(now - st.at) : '–') + ' from your PC. RuneLite trades are exact; phone trades are watched against live prices and marked "likely" until you collect.</p>';
   return h;
+}
+function partForm(o) {
+  const left = Math.max(0, o.q - (o.g || 0));
+  return '<div class="partf"><div class="s" style="font-weight:600">Took some out early? Add what you got:</div><div class="grid2"><label class="lbl">How many<input class="inp" data-pq inputmode="numeric" placeholder="' + full(left) + '"></label><label class="lbl">Paid each<input class="inp" data-pp value="' + full(o.p) + '"></label></div>' +
+    '<p class="xs mut" style="margin:0">They go into what you hold. When you sell them I close this with the profit and add it to your total. The rest of the offer keeps waiting.</p><div class="btns"><button class="btn small" data-act="partSave" data-i="' + o.i + '">Save</button><button class="btn ghost small" data-act="partOpen" data-i="' + o.i + '">Close</button></div></div>';
 }
 function addForm() {
   const a = UI.add || {}, p = a.id ? Engine.price(a.id) : null;
   let h = '<form class="card hero" data-form="trade" aria-label="Add a trade" onsubmit="return false">' +
-    '<div class="seg in"><button type="button" class="' + (UI.side === 'b' ? 'on' : '') + '" data-act="side" data-v="b">I\'m buying</button><button type="button" class="' + (UI.side === 's' ? 'on' : '') + '" data-act="side" data-v="s">I\'m selling</button><button type="button" class="' + (UI.side === 'h' ? 'on' : '') + '" data-act="side" data-v="h">I own it</button></div>' +
+    '<div class="seg in"><button type="button" class="' + (UI.side === 'b' ? 'on' : '') + '" data-act="side" data-v="b">I\'m buying</button><button type="button" class="' + (UI.side === 's' ? 'on' : '') + '" data-act="side" data-v="s">I\'m selling</button><button type="button" class="' + (UI.side === 'h' ? 'on' : '') + '" data-act="side" data-v="h">I bought it</button></div>' +
     '<label class="lbl">Item<input class="inp" data-additem placeholder="e.g. masori mask" value="' + esc(a.name || '') + '" autocomplete="off"></label><div id="addsug"></div>' +
-    '<div class="grid2"><label class="lbl">How many<input class="inp" data-addq inputmode="numeric" value="' + (a.q || 1) + '"></label><label class="lbl">' + (UI.side === 'h' ? 'Paid each' : 'Price each') + '<input class="inp" data-addp placeholder="13.9m" value="' + (a.price ? full(a.price) : '') + '"></label></div>';
+    '<div class="grid2"><label class="lbl">How many<input class="inp" data-addq inputmode="numeric" value="' + (a.q || 1) + '"></label><label class="lbl">' + (UI.side === 'h' ? (UI.tot ? 'Paid in total' : 'Paid each') : 'Price each') + '<input class="inp" data-addp placeholder="' + (UI.side === 'h' && UI.tot ? '54m' : '13.9m') + '" value="' + (a.price ? full(a.price) : '') + '"></label></div>' +
+    (UI.side === 'h' ? '<div class="chips"><button type="button" class="chip ' + (UI.tot ? '' : 'on') + '" data-act="tot" data-v="0">Price each</button><button type="button" class="chip ' + (UI.tot ? 'on' : '') + '" data-act="tot" data-v="1">Total paid</button></div><p class="xs mut" style="margin:0">Bought some or all of it already (even part of an offer)? It goes into what you hold, and when you sell it I close it with the profit.</p>' : '');
   if (p) h += '<p class="s mut" style="margin:0">Market now: sellers at <span class="num" style="color:var(--tx)">' + F(p.low) + '</span>, buyers pay <span class="num" style="color:var(--tx)">' + F(p.high) + '</span> · ' + ago(p.fresh) + '</p>';
   if (a.parts && a.parts.length > 1) h += '<div class="chips">' + a.parts.map((x, i) => '<button type="button" class="chip ' + (x.id === a.id ? 'on' : '') + '" data-act="part" data-i="' + i + '">' + esc(x.label) + '</button>').join('') + '</div><p class="note" style="margin:0">Add one offer per part. Tap a part to fill it in.</p>';
-  h += '<button type="button" class="btn" data-act="sendTrade">' + (UI.side === 'h' ? 'Save what I own' : 'Watch this offer') + '</button></form>';
+  h += '<button type="button" class="btn" data-act="sendTrade">' + (UI.side === 'h' ? 'Save what I bought' : 'Watch this offer') + '</button></form>';
   return h;
 }
 
@@ -1130,14 +1137,23 @@ const ACT = {
   goItem: (el) => { location.hash = '#/item/i' + el.dataset.id; },
   add: () => { UI.add = UI.add ? null : { q: 1 }; render(); },
   side: (el) => { UI.side = el.dataset.v; readAdd(); render(); },
+  tot: (el) => { readAdd(); UI.tot = el.dataset.v === '1'; render(); },
+  partOpen: (el) => { UI.partOf = UI.partOf === +el.dataset.i ? null : +el.dataset.i; render(); },
+  partSave: (el) => {
+    const o = ((Sync.cached() || {}).open || []).find((x) => x.i === +el.dataset.i); if (!o) return toast('That offer is gone. Pull to refresh.');
+    const q = parseInt(($('[data-pq]') || {}).value, 10), p = parseGp(($('[data-pp]') || {}).value || '');
+    if (!q || q < 1) return toast('How many did you get?');
+    if (!p) return toast('Type what you paid each, like 9000.');
+    sendCmd('bought ' + o.n + ' x' + q + ' ' + Math.round(p), null, true); UI.partOf = null; render();
+  },
   part: (el) => { const p = UI.add.parts[+el.dataset.i]; Object.assign(UI.add, { id: p.id, name: p.label, q: p.q, price: p.price }); render(); },
   addPick: (el) => { readAdd(); const id = +el.dataset.id, p = Engine.price(id); Object.assign(UI.add, { id, name: Engine.name(id), price: UI.add.price || (p ? Math.round(UI.side === 's' ? p.sell : p.buy) : 0) }); render(); },
   sendTrade: () => {
     readAdd(); const a = UI.add;
     if (!a.name) return toast('Pick an item first.');
     if (!a.price) return toast('Type a price, like 13.9m.');
-    const verb = { b: 'b', s: 's', h: 'have' }[UI.side];
-    sendCmd(verb + ' ' + a.name + ' x' + Math.max(1, a.q) + ' ' + Math.round(a.price), 'Added. Tap Send to PC when you are done adding.');
+    const verb = { b: 'b', s: 's', h: 'bought' }[UI.side], q = Math.max(1, a.q), each = UI.side === 'h' && UI.tot ? a.price / q : a.price;
+    sendCmd(verb + ' ' + a.name + ' x' + q + ' ' + Math.round(each), 'Added. Tap Send to PC when you are done adding.');
     if (a.parts && a.parts.length > 1) { const i = a.parts.findIndex((x) => x.id === a.id), nx = a.parts[i + 1]; if (nx) { Object.assign(a, { id: nx.id, name: nx.label, q: nx.q, price: nx.price }); render(); return; } }
     UI.add = null; render();
   },
