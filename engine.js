@@ -254,7 +254,7 @@ const Engine = (() => {
     else if (surge6 >= 1.6 && surge <= 1.2 && trend >= 0.9) tag = 'cooling';
     else if (surge >= 1.3 && trend >= 0.9) tag = 'hot';
     else if (c.rate < 1 || c.t1 > 240) tag = 'cold';
-    else if ((roi >= 0.03 || c.profit >= 5e5) && c.t1 > 20) tag = 'moment';
+    else if ((roi >= 0.03 || c.profit >= 5e5) && (c.t1 > 20 || (trend < 0.85 && trend > 0.5))) tag = 'moment';   // shown as OK
     else if (roi >= 0.01 && roi <= 0.06 && c.t1 <= 15 && c.rate >= 5 && trend >= 0.8) tag = 'perfect';
     return { tag, surge, trend, spike, roi, surge6, drop };
   }
