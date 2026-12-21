@@ -27,7 +27,7 @@ const ICON = {
 // ---------- settings (kept on this phone) ----------
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
-  stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25,
+  stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
   alerts: { fill: true, slow: true, limit: true, stuck: true, daily: true },
   quiet: { on: false, from: '00:00', to: '08:00', days: '0123456', let: true }, summaryAt: '21:00',
   favs: [], hidden: [], done: {}, pending: []
@@ -49,7 +49,7 @@ function applyLook() {
 const today = () => ymd(new Date());
 function ymd(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
 const UI = { route: 'now', arg: '', period: 0, picker: false, from: today().slice(0, 8) + '01', to: today(), tab: 'recipes', editStack: false,
-  side: 'b', openStep: -1, tradesTab: 'open', filtersOpen: matchMedia('(min-width: 900px)').matches, res: null, ranks: {}, q: '', range: 1, hist: {}, histErr: {}, add: null, lastReply: 0 };
+  side: 'b', openStep: -1, tradesTab: 'open', filtersOpen: matchMedia('(min-width: 900px)').matches, res: null, ranks: {}, seed: (Math.random() * 1e9) | 0, drops: [], dropsOpen: false, q: '', range: 1, hist: {}, histErr: {}, add: null, lastReply: 0 };
 
 // ---------- formatting ----------
 function F(n) {
@@ -105,18 +105,51 @@ function listFor(kind) {
   if (kind === 'simple' || kind === 'flips') return Engine.allFlips();
   return S.favs.map((k) => Engine.byKey(k)).filter(Boolean);
 }
+// Amounts use your time when filters are on, otherwise one buy-limit cycle (4 hours).
+const winMin = () => (S.filt ? Math.min(S.time, 240) : 240);
+const winLbl = () => T(winMin()).replace(' min', 'm');
+function possible(c, p) { return c.t1 > winMin() ? '1 takes ~' + T(c.t1) : F(p.amt) + (c.limit ? ' of ' + F(c.limit) : '') + ' possible in ' + winLbl(); }
+function seeded(k) { let h = UI.seed | 0; for (let i = 0; i < k.length; i++) h = Math.imul(h ^ k.charCodeAt(i), 2654435761); return h; }
+// Everything that trades and makes a profit. Filters (when on) only narrow it down.
+// ignoreLimits: the plain market view, no filters and no GP limit (used for the dropped-out inbox).
 function picks(kind, ignoreLimits) {
-  const bud = budget();
+  const useF = S.filt && !ignoreLimits;
+  const bud = S.useGp && !ignoreLimits ? budget() : Infinity;
   // score = profit per hour, nudged away from flips everyone is on (Too hot) and toward ones still quiet (Hot)
-  const sorts = [(a, b) => b.score - a.score, (a, b) => b.p.total - a.p.total, (a, b) => a.c.t1 - b.c.t1];
-  const hf = S.heatFilter || 'all';
+  const sorts = [(a, b) => b.score - a.score, (a, b) => b.p.total - a.p.total, (a, b) => a.c.t1 - b.c.t1, (a, b) => seeded(a.c.key) - seeded(b.c.key)];
+  const hf = useF ? (S.heatFilter || 'all') : 'all';
   return listFor(kind)
-    .filter((c) => !S.hidden.includes(c.key) && (S.members || !c.members) && c.vol >= S.minVol)
-    .map((c) => { const p = Engine.plan(c, S.time, bud), h = Engine.heat(c); return { c, p, h, score: (c.cat === 'skilling' ? p.total / Math.max(c.playEach * p.amt, 30) * 60 : p.perHour) * Engine.HEAT_MULT[h.tag] }; })
-    .filter((x) => x.p.amt > 0 && (ignoreLimits || (x.p.total >= S.minProfit && x.p.loss <= S.maxLoss && (!S.onlySafe || x.c.safe) && (!S.skipTax || x.c.tax <= x.c.profit))))
+    .filter((c) => !S.hidden.includes(c.key) && (S.members || !c.members) && c.vol > 0 && (!useF || c.vol >= S.minVol))
+    .map((c) => { const p = Engine.plan(c, useF ? S.time : 1440, bud), h = Engine.heat(c); return { c, p, h, score: (c.cat === 'skilling' ? p.total / Math.max(c.playEach * p.amt, 30) * 60 : p.perHour) * Engine.HEAT_MULT[h.tag] }; })
+    .filter((x) => x.p.amt > 0 && x.c.profit > 0 && (!useF || (x.p.total >= S.minProfit && x.p.loss <= S.maxLoss && (!S.onlySafe || x.c.safe) && (!S.skipTax || x.c.tax <= x.c.profit))))
     .filter((x) => hf === 'all' || (hf === 'fav' ? S.favs.includes(x.c.key) : hf === 'nolava' ? x.h.tag !== 'lava' && x.h.tag !== 'crash' : x.h.tag === hf))
-    .sort(sorts[S.sort] || sorts[0]);
+    .sort(sorts[S.sort] || sorts[1]);
 }
+// Items that were profitable and dropped out of the market view in the past hour.
+function trackDrops() {
+  const now = Date.now(); let seen = {};
+  try { seen = JSON.parse(localStorage.getItem('gpe-seen') || '{}'); } catch (e) { seen = {}; }
+  const cur = {};
+  for (const k of ['combine', 'flips', 'skilling']) for (const x of picks(k, true)) cur[x.c.key] = { n: finalName(x.c), pr: Math.round(x.c.profit), t: Math.round(x.p.total) };
+  for (const key in seen) if (!cur[key] && !seen[key].gone) seen[key].gone = now;
+  for (const key in cur) seen[key] = { n: cur[key].n, pr: cur[key].pr, t: cur[key].t, since: seen[key] && !seen[key].gone ? seen[key].since : now, at: now };
+  for (const key in seen) { const v = seen[key]; if ((v.gone && now - v.gone > 36e5) || (!v.gone && now - v.at > 36e5)) delete seen[key]; }
+  try { localStorage.setItem('gpe-seen', JSON.stringify(seen)); } catch (e) { /* storage full: inbox just stays empty */ }
+  // only real ones: listed for at least 5 minutes and worth 100k+ in a buy-limit cycle
+  UI.drops = Object.entries(seen).filter(([, v]) => v.gone && v.gone - v.since >= 3e5 && v.t >= 1e5).map(([key, v]) => Object.assign({ key }, v)).sort((a, b) => b.gone - a.gone);
+}
+function dropsCard() {
+  const d = UI.drops || []; if (!d.length) return '';
+  const open = UI.dropsOpen;
+  const row = (x) => {
+    const c = Engine.byKey(x.key);
+    const now = !c ? 'no recent trades' : c.profit > 0 ? 'still ' + FS(c.profit) + ' each, too slow now' : 'now ' + FS(c.profit) + ' each';
+    return '<a class="set" href="#/item/' + x.key + '"><div style="min-width:0"><div class="t">' + esc(x.n) + '</div><div class="d">Was ' + FS(x.pr) + ' each (' + FS(x.t) + ' per 4h). ' + esc(now) + '</div></div><span class="xs mut" style="flex:none">' + ago((Date.now() - x.gone) / 1000) + '</span></a>';
+  };
+  return '<section class="card" aria-label="Dropped out in the past hour"><button class="row" data-act="drops" aria-expanded="' + !!open + '" style="background:none;border:0;color:inherit;padding:0;text-align:left"><h2>Dropped out in the past hour <span class="tag">' + d.length + '</span></h2>' + ICON.chev(open) + '</button>' +
+    (open ? d.slice(0, 12).map(row).join('') + '<p class="note" style="margin:0">Were profitable at the last refreshes and are not anymore. Tap one to see why; a price swing can bring it back.</p>' : '<p class="s mut" style="margin:0">' + esc(d.slice(0, 3).map((x) => x.n.replace(/^Combining /, '')).join(', ')) + (d.length > 3 ? ' and ' + (d.length - 3) + ' more' : '') + '</p>') + '</section>';
+}
+
 // The Star is the best by score that is not Too hot; the rest follow by score.
 function bestMoves() {
   const all = picks('combine').concat(picks('flips')).sort((a, b) => b.score - a.score);
@@ -229,13 +262,13 @@ function pickCard(x) {
       '<div style="flex:none;text-align:right"><div class="pf">' + FS(hi) + '</div><div class="xs mut">profit each</div></div></div>' +
       '<div class="range"><div class="row xs mut"><span>Parts bought instantly</span>' + (lo < 0 && hi > 0 ? '<span>break-even</span>' : '') + '<span>Parts bought with offers</span></div><div class="rbar">' + (lo < 0 && hi > 0 ? '<span class="neg" style="left:0;width:' + (-lo / (hi - lo) * 100).toFixed(1) + '%"></span><span style="left:' + (-lo / (hi - lo) * 100).toFixed(1) + '%;right:0"></span>' : '<span class="' + (hi <= 0 ? 'neg' : '') + '" style="left:0;right:0"></span>') + '</div>' +
       '<div class="row s"><span class="num ' + (lo >= 0 ? 'g' : 'r') + '">' + FS(lo) + '</span><span class="num g">' + FS(hi) + '</span></div></div>' +
-      '<div class="grid3"><div class="cell"><div class="k">Parts cost</div><div class="v m">' + F(c.cost) + '</div><div class="xs mut">to ' + F(c.costHigh) + ' instantly</div></div><div class="cell"><div class="k">Sells for</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">' + p.amt + ' in ' + win + '</div><div class="v m g">' + FS(p.total) + '</div></div></div>' +
+      '<div class="grid3"><div class="cell"><div class="k">Parts cost</div><div class="v m">' + F(c.cost) + '</div><div class="xs mut">to ' + F(c.costHigh) + ' instantly</div></div><div class="cell"><div class="k">Sells for</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">' + possible(c, p).replace(' of ' + F(c.limit), '') + '</div><div class="v m g">' + FS(p.total) + '</div></div></div>' +
       '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell' + (lp ? ' · max ' + lp.n + ' every 4h (' + esc(Engine.name(lp.x.id)) + ' limit)' : '') + '</span></div>' +
       '<div class="tags">' + guardTags(x) + (c.req ? '<span class="tag">' + esc(c.req) + '</span>' : '') + (c.rate < 1 ? '<span class="tag slow">Slow seller</span>' : '') + '<span class="tag">If stuck ' + F(-p.loss) + '</span></div></a>';
   }
   return '<a class="item' + (tag ? ' h-' + tag : '') + '" href="#/item/' + c.key + '">' + head +
     '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut">' + esc(howTo(c)) + '</div></div>' +
-    '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + p.amt + (c.limit ? ' of ' + c.limit : '') + ' in ' + win + '</div></div></div>' +
+    '<div style="flex:none"><div class="pf">' + FS(p.total) + '</div><div class="xs mut" style="text-align:right">' + possible(c, p) + '</div></div></div>' +
     '<div class="grid3"><div class="cell"><div class="k">Buy at</div><div class="v m">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell at</div><div class="v m">' + F(c.sell) + '</div></div><div class="cell"><div class="k">If stuck</div><div class="v m r">' + F(-p.loss) + '</div></div></div>' +
     (c.cat === 'skilling' ? '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.playEach * (c.limit || p.amt)) + ' of play</b> for all ' + F(c.limit || p.amt) + (c.limit ? ' (buy limit)' : '') + ' · ' + FS(c.profit / c.playEach * 60) + ' per hour of play' + (c.runeCost ? ' · runes counted' : '') + '</span></div>'
       : '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · ' + (fullLim || !c.limit ? 'whole buy limit fits' : 'all ' + c.limit + ' would take ~' + T(p.fullMin)) + '</span></div>') +
@@ -255,7 +288,7 @@ function withRanks(list, rows) {
 }
 function podium(best) {
   const top = best.slice(0, 3); if (top.length < 3) return '';
-  const cell = (x, n) => '<a class="pd p' + n + '" href="#/item/' + x.c.key + '"><span class="medal">' + n + '</span><span class="pn">' + esc(finalName(x.c).replace(/^Combining /, '')) + '</span><span class="num g pp">' + FS(x.p.total) + '</span><span class="xs mut">' + x.p.amt + ' in your time</span><span class="base">' + n + '</span></a>';
+  const cell = (x, n) => '<a class="pd p' + n + '" href="#/item/' + x.c.key + '"><span class="medal">' + n + '</span><span class="pn">' + esc(finalName(x.c).replace(/^Combining /, '')) + '</span><span class="num g pp">' + FS(x.p.total) + '</span><span class="xs mut">' + possible(x.c, x.p) + '</span><span class="base">' + n + '</span></a>';
   return '<section class="card" aria-label="Top 3 right now"><div class="row"><h2>Top 3 right now</h2><span class="xs mut">updates with live prices</span></div><div class="podium">' + cell(top[1], 2) + cell(top[0], 1) + cell(top[2], 3) + '</div></section>';
 }
 function noTopicCard(what) {
@@ -344,7 +377,7 @@ function playCard(c, p) {
   const full = c.limit || p.amt || 1, n = Math.max(1, p.amt), perHr = 60 / c.playEach;
   return '<section class="card" aria-label="Play time"><div class="row"><h2>Play time</h2><span class="num gold" style="font-weight:700">' + FS(c.profit / c.playEach * 60) + '/hr</span></div>' +
     '<div class="line"><span class="soft">Full buy limit (' + F(full) + ')</span><span class="num">~' + T(c.playEach * full) + '</span></div>' +
-    '<div class="line"><span class="soft">What sells in your ' + timeWords(S.time) + ' (' + F(n) + ')</span><span class="num">~' + T(c.playEach * n) + '</span></div>' +
+    '<div class="line"><span class="soft">What sells in ' + winLbl() + ' (' + F(n) + ')</span><span class="num">~' + T(c.playEach * n) + '</span></div>' +
     '<div class="line"><span class="soft">Made per hour of play</span><span class="num">' + F(perHr) + '</span></div>' +
     (c.runeCost ? '<div class="line"><span class="soft">Runes per item (in Buy already)</span><span class="num">' + F(c.runeCost) + '</span></div><div class="line"><span class="soft">Runes for the full limit</span><span class="num">' + F(c.runeCost * full) + '</span></div>' : '') +
     '<div class="line tot"><span>Profit for the full limit</span><span class="num ' + (c.profit >= 0 ? 'g' : 'r') + '">' + FS(c.profit * full) + '</span></div>' +
@@ -488,7 +521,7 @@ function vStuck(id) {
 function vNow() {
   const s = stats(UI.period), m = money(), best = withRanks('now', bestMoves()), st = Sync.cached();
   let h = '<div class="top"><div class="brand"><div class="logo">GP</div><div><h1>GP Edge</h1>' + liveLine() + '</div></div>' +
-    '<div class="tr"><button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button>' + wrench() + '</div></div><div class="cols">' + combosCard(true) + podium(best);
+    '<div class="tr"><button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button>' + wrench() + '</div></div><div class="cols">' + combosCard(true) + podium(best) + dropsCard();
   // profit
   h += '<section class="card" aria-label="Profit"><div class="row"><button class="chip" style="display:flex;align-items:center;gap:6px;background:var(--s0)" data-act="picker" aria-expanded="' + UI.picker + '">' + ICON.cal +
     esc(UI.period === 4 ? UI.from + ' to ' + UI.to : PERIODS[UI.period]) + ICON.chev(UI.picker) + '</button>' +
@@ -525,7 +558,7 @@ function vNow() {
     h += '<section class="card hero starcard" aria-label="Star: best move now"><div class="row"><span class="tags">' + heatTag('star') + (top.h.tag ? heatTag(top.h.tag) : '') + '</span><span class="tag fit">Fits your limits</span></div>' +
       '<div><h2 style="font:700 1.35rem \'Space Grotesk\',sans-serif">' + esc(finalName(c)) + '</h2><div class="m mut">' + esc(howTo(c)) + '</div></div>' +
       '<div class="grid3"><div class="cell"><div class="k">Buy' + (c.ins.length > 1 ? ' all ' + c.ins.length : '') + '</div><div class="v">' + F(c.cost) + '</div></div><div class="cell"><div class="k">Sell</div><div class="v">' + F(c.sell) + '</div></div><div class="cell"><div class="k">GE tax</div><div class="v">' + F(c.tax) + '</div></div></div>' +
-      '<div class="row end" style="border-top:1px solid var(--line);padding-top:12px"><div><div class="s mut">' + p.amt + (c.limit ? ' of ' + c.limit : '') + ' in your ' + timeWords(S.time) + '</div><div class="big g" style="font-size:1.75rem">' + FS(p.total) + '</div></div>' +
+      '<div class="row end" style="border-top:1px solid var(--line);padding-top:12px"><div><div class="s mut">' + possible(c, p) + '</div><div class="big g" style="font-size:1.75rem">' + FS(p.total) + '</div></div>' +
       '<div style="text-align:right"><div class="s mut">Worst if stuck</div><div class="num r" style="font-weight:600">' + F(-p.loss) + '</div><div class="xs mut">' + F(c.vol) + ' trades/hr</div></div></div>' +
       '<div class="clock cell" style="font-size:.81rem">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell · uses <span class="num" style="color:var(--tx)">' + F(c.cost * p.amt) + '</span> GP and ' + c.slots + ' GE slot' + (c.slots > 1 ? 's' : '') + '</span></div>' +
       '<div class="btns"><a class="btn" href="#/item/' + c.key + '">See prices and steps</a><button class="btn ghost" style="flex:0 0 auto" data-act="placed" data-k="' + c.key + '">I placed it</button></div></section>';
@@ -538,7 +571,7 @@ function vNow() {
     if (left > 0) h += '<a class="card info" href="#/trades" style="flex-direction:row;align-items:center;gap:12px">' + ICON.reset + '<div><div class="m" style="font-weight:600">Buy limit ready in ' + T(left) + '</div><div class="m soft">' + esc(b.n) + ': you can buy again at ' + hhmm(b.t + 14400) + '</div></div></a>';
   }
   if (best.length > 3) h += '<section style="display:flex;flex-direction:column;gap:8px"><div class="row"><h2 style="font:600 1rem \'Space Grotesk\',sans-serif">Next best</h2><a class="s gold" style="font-weight:600" href="#/flips">See all</a></div>' + best.slice(3, 7).map(pickCard).join('') + '</section>';
-  h += '</div><p class="note" style="text-align:center">Prices from the OSRS Wiki live feed. Profit shown is what can really sell in your ' + timeWords(S.time) + '. Skilling items are in their own tab.</p>';
+  h += '</div><p class="note" style="text-align:center">Prices from the OSRS Wiki live feed. Amounts are what can really sell in ' + winLbl() + '. Everything profitable is shown; turn on filters in any tab to narrow it. Skilling items are in their own tab.</p>';
   return h;
 }
 
@@ -555,15 +588,18 @@ function vList(cat) {
     '<label class="search">' + ICON.search + '<span hidden>Search any item</span><input type="search" data-search placeholder="Search any item" value="' + esc(UI.q) + '" autocomplete="off"></label><div id="sug"></div>';
   const chipRow = (label, items, cur, act) => '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">' + label + '</span><div class="chips">' + items.map(([v, l]) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-act="' + act + '" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
   const m = money();
-  h += '<details class="card" aria-label="Filters"' + (UI.filtersOpen ? ' open' : '') + ' data-filters><summary class="row"><h2>Filters</h2><span class="s mut">' + (m.free != null ? 'Free GP <span class="num" style="color:var(--tx)">' + F(m.free) + '</span>' : 'Budget <span class="num" style="color:var(--tx)">' + F(S.budget) + '</span>') + ' · ' + (S.time >= 1440 ? 'any time' : TIMES.find((t) => t[0] === S.time)[1]) + '</span></summary>' +
-    chipRow('Time I have (buy to sell)', TIMES, S.time, 'time') +
+  const sw = (act, on, t, d) => '<div class="set"><div><div class="t">' + t + '</div><div class="d">' + d + '</div></div><button class="sw" role="switch" aria-checked="' + on + '" aria-label="' + esc(t) + '" data-act="' + act + '"></button></div>';
+  h += '<div class="chips" role="radiogroup" aria-label="Sort">' + [[1, 'Most profit'], [0, 'Best for me'], [2, 'Fastest'], [3, 'Surprise me']].map(([v, l]) => '<button class="chip ' + (S.sort === v ? 'on' : '') + '" data-act="sort" data-v="' + v + '">' + l + '</button>').join('') + (S.sort === 3 ? '<button class="chip" data-act="shuffle">Shuffle again</button>' : '') + '</div>';
+  h += '<details class="card" aria-label="Filters"' + (UI.filtersOpen ? ' open' : '') + ' data-filters><summary class="row"><h2>Filters</h2><span class="s mut">' + (S.filt ? 'On' : 'Off, showing everything') + (S.useGp ? '' : ', any GP') + '</span></summary>' +
+    sw('filt', S.filt, 'Use filters', S.filt ? 'Only items that fit the settings below' : 'Off: every item that trades and makes a profit') +
+    sw('useGp', S.useGp, 'Only what my GP can buy', (m.free != null ? 'Free GP ' + F(m.free) : 'Budget ' + F(S.budget)) + (S.useGp ? '' : ', ignored now')) +
+    (S.filt ? chipRow('Time I have (buy to sell)', TIMES, S.time, 'time') +
     chipRow('Min profit per trade', [[5e4, '50k'], [1e5, '100k'], [2.5e5, '250k'], [5e5, '500k'], [1e6, '1m']], S.minProfit, 'minp') +
     chipRow('Max loss if stuck', [[1e6, '1m'], [5e6, '5m'], [2e7, '20m'], [1e15, 'Any']], S.maxLoss, 'maxl') +
-    chipRow('Sort by', [[1, 'Most profit'], [0, 'Best for me (tags)'], [2, 'Fastest']], S.sort, 'sort') +
-    chipRow('Tags', [['all', 'All'], ['fav', 'Favourites'], ['nolava', 'Skip risky'], ['hot', 'Hot'], ['cooling', 'Cooling down'], ['perfect', 'Perfect'], ['moment', 'OK'], ['cold', 'Cold']], S.heatFilter || 'all', 'heatf') + '</details>';
+    chipRow('Tags', [['all', 'All'], ['fav', 'Favourites'], ['nolava', 'Skip risky'], ['hot', 'Hot'], ['cooling', 'Cooling down'], ['perfect', 'Perfect'], ['moment', 'OK'], ['cold', 'Cold']], S.heatFilter || 'all', 'heatf') : '') + '</details>';
   const rows = withRanks(cat, picks(cat)), N = S.showN || 25;
-  h += '<p class="s mut" style="margin:0;line-height:1.4"><span class="num" style="color:var(--tx)">' + rows.length + '</span> fit. Profit shown is what you can really do in <span style="color:var(--tx)">' + timeWords(S.time) + '</span>, from how fast each item trades.</p>';
-  if (!rows.length) h += '<div class="empty">' + (S.heatFilter === 'fav' ? 'No favourites here yet. Tap the star on any item to add it.' : 'Nothing fits right now. Give it more time, lower the min profit or allow a bigger loss.') + '</div>';
+  h += '<p class="s mut" style="margin:0;line-height:1.4"><span class="num" style="color:var(--tx)">' + rows.length + '</span> ' + (S.filt ? 'fit your filters' : 'profitable right now') + '. Amounts are what can really sell in <span style="color:var(--tx)">' + winLbl() + '</span>, from how fast each item trades.</p>';
+  if (!rows.length) h += '<div class="empty">' + (S.heatFilter === 'fav' ? 'No favourites here yet. Tap the star on any item to add it.' : (S.filt ? 'Nothing fits your filters right now. Turn filters off to see everything, or give it more time.' : 'Nothing profitable right now. Prices may still be loading.')) + '</div>';
   h += '<div class="list">' + rows.slice(0, N).map(pickCard).join('') + '</div>';
   if (rows.length > 25) h += '<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><span class="s mut">Showing ' + Math.min(N, rows.length) + ' of ' + rows.length + '</span><div class="chips">' + [25, 100, 200].map((n) => '<button class="chip ' + (N === n ? 'on' : '') + '" data-act="showN" data-v="' + n + '">Top ' + n + '</button>').join('') + '</div></div>';
   h += '<p class="note" style="margin:0;text-align:center">Order updates with every price refresh (every minute). Arrows show how far an item moved since the last refresh.</p>';
@@ -829,6 +865,10 @@ const ACT = {
   minp: (el) => { S.minProfit = +el.dataset.v; save(); render(); },
   maxl: (el) => { S.maxLoss = +el.dataset.v; save(); render(); },
   sort: (el) => { S.sort = +el.dataset.v; save(); render(); },
+  shuffle: () => { UI.seed = (Math.random() * 1e9) | 0; render(); },
+  filt: () => { S.filt = !S.filt; save(); render(); },
+  useGp: () => { S.useGp = !S.useGp; save(); render(); },
+  drops: () => { UI.dropsOpen = !UI.dropsOpen; render(); },
   showN: (el) => { S.showN = +el.dataset.v; save(); render(); },
   heatf: (el) => { S.heatFilter = el.dataset.v; save(); render(); },
   back: () => { if (history.length > 1) history.back(); else location.hash = '#/now'; },
@@ -935,6 +975,7 @@ async function refreshPrices(force) {
     await Engine.refreshLatest();
     if (force || Date.now() - Engine.st.at.vol > 6e5) await Engine.refreshVolumes();
   } catch (e) { if (force) toast('Price feed did not answer. Trying again soon.'); }
+  try { trackDrops(); } catch (e) { console.error(e); }
   if (!typing()) render();
 }
 async function refreshSync(force) {
@@ -957,6 +998,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
   drawPending();
   try { await Engine.init(); }
   catch (e) { $('#view').innerHTML = '<div class="err">Could not load live prices: ' + esc(e.message) + '. Check your internet and reopen the app.</div>'; return; }
+  try { trackDrops(); } catch (e) { console.error(e); }
   route();
   refreshSync(true);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
