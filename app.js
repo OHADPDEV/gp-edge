@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v40';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v41';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -148,7 +148,8 @@ function picks(kind, ignoreLimits, safeOnly) {
     .filter((x) => risk !== 'safe' || !isRisky(x))
     .filter((x) => hf === 'all' || (hf === 'fav' ? S.favs.includes(x.c.key) : hf === 'nolava' ? x.h.tag !== 'lava' && x.h.tag !== 'crash' : x.h.tag === hf))
     .sort(sorts[S.sort] || sorts[1]);
-  return risk === 'first' ? rows.filter((x) => !isRisky(x)).concat(rows.filter(isRisky)) : rows;
+  const rs = typeof multiSort === 'function' && S.sorts && (S.sorts.length > 1 || S.sorts[0] === 'safe') ? multiSort(rows) : rows;   // v41: combined sorting
+  return risk === 'first' ? rs.filter((x) => !isRisky(x)).concat(rs.filter(isRisky)) : rs;
 }
 // Items that were profitable and dropped out of the market view in the past hour.
 function trackDrops() {
@@ -359,7 +360,7 @@ function notifyFill(title, body, href, cls) {
 }
 // Rank arrows: compare with the order before the last price refresh.
 function withRanks(list, rows) {
-  const sig = [S.sort, S.time, S.minProfit, S.maxLoss, S.heatFilter, S.minVol].join('|');
+  const sig = [S.sort, (S.sorts || []).join('+'), S.risk, S.time, S.minProfit, S.maxLoss, S.heatFilter, S.minVol].join('|');
   const R = UI.ranks[list] || (UI.ranks[list] = { at: 0, sig: '', cur: {}, prev: null });
   const order = {}; rows.forEach((x, i) => { order[x.c.key] = i; });
   if (R.sig !== sig) { R.sig = sig; R.prev = null; R.at = Engine.st.at.latest; }

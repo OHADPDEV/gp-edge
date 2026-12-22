@@ -84,8 +84,8 @@ function vDiscover() {
   const cat = S.dcat || 'combine', rows = withRanks(cat, picks(cat)), N = S.showN || 25, shown = rows.slice(0, N);
   let h = '<div class="top"><div><h1>Discover</h1>' + liveLine() + '</div><div class="tr">' + wrench() + '</div></div>' + searchBar() +
     '<div class="seg in sseg">' + [['combine', 'Combine'], ['flips', 'Flips'], ['skilling', 'Skilling']].map(([k, l]) => '<button class="' + (cat === k ? 'on' : '') + '" data-act="dcat" data-v="' + k + '">' + l + '</button>').join('') + '</div>' +
-    '<div class="row" style="gap:8px"><div class="chips">' + [[1, 'Most profit'], [0, 'Best for me'], [2, 'Fastest']].map(([v, l]) => '<button class="chip ' + (S.sort === v ? 'on' : '') + '" data-act="sort" data-v="' + v + '">' + l + '</button>').join('') + '</div>' +
-    '<button class="chip ' + (UI.showF ? 'on' : '') + '" data-act="showF">Filters' + (S.filt ? ' (on)' : '') + '</button></div>';
+    '<div class="row" style="gap:8px;align-items:flex-start">' + sortChips() +
+    '<button class="chip ' + (UI.showF ? 'on' : '') + '" data-act="showF">Filters' + (S.filt ? ' (on)' : '') + '</button></div>' + sortNote() + profLine();
   if (UI.showF) h += filterBar() + filterPanel();
   if (cat === 'flips') h += '<p class="xs mut" style="margin:0">' + REC.combo + '</p>';
   h += '<section class="slist">' + (shown.length ? shown.map((x, i) => { const f = fitsRecord(x.c); return sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: !f.bad.length ? 'Fits you' : isRisky(x) ? 'Riskier' : '', s: 'Buy ' + F(x.c.cost) + ' · sell ' + F(x.c.sell) + ' · ~' + T(x.c.t1), v: FS(x.p.total), cls: 'up' }); }).join('')
@@ -397,7 +397,7 @@ const NAV_FULL = $('#nav').innerHTML;
 const NAV_SIMPLE = '<a href="#/now" data-tab="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Home</a>' +
   '<a href="#/discover" data-tab="discover"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Discover</a>' +
   '<a href="#/trades" data-tab="trades"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M7 17h8"/></svg>Trades</a>' +
-  '<a href="#/settings" data-tab="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>Settings</a>';
+  '<a href="#/profile" data-tab="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Profile</a>';
 const _render = render;
 render = function () {
   const nav = $('#nav'), want = S.simple ? NAV_SIMPLE : NAV_FULL; document.body.classList.toggle('simple', !!S.simple);
@@ -448,3 +448,218 @@ function watchMore() {
 }
 const _render2 = render;
 render = function () { _render2(); if (S.simple) watchMore(); };
+
+// ======================= v41: combined sorting, trading profiles, Profile tab =======================
+// ---------- combined sorting: tick several ("Most profit" + "Fastest") and each trade is ranked on all of them together ----------
+const SORTK = {
+  profit: { l: 'Most profit', v: (x) => x.p.total },
+  best: { l: 'Best for me', v: (x) => x.score },
+  fast: { l: 'Fastest', v: (x) => -x.c.t1 },
+  safe: { l: 'Safest', v: (x) => (isRisky(x) ? -1e9 : 0) - (x.p.loss || 0) / Math.max(x.p.total, 1) - (x.c.safe ? 0 : 5) },
+};
+const SMAP = ['best', 'profit', 'fast'];
+function curSorts() { if (!Array.isArray(S.sorts) || !S.sorts.length) S.sorts = [SMAP[S.sort] || 'profit']; return S.sorts.filter((k) => SORTK[k]); }
+// each pick gets its place (0 = top) on every ticked list; the average place decides the order
+function multiSort(rows) {
+  const ks = curSorts(); if (rows.length < 2) return rows;
+  const place = new Map(rows.map((x) => [x, 0]));
+  for (const k of ks) { const f = SORTK[k].v, srt = rows.slice().sort((a, b) => f(b) - f(a)); srt.forEach((x, i) => place.set(x, place.get(x) + i / (rows.length - 1))); }
+  return rows.slice().sort((a, b) => place.get(a) - place.get(b));
+}
+function sortChips() {
+  const ks = curSorts();
+  return '<div class="chips" role="group" aria-label="Sort, tick more than one to combine">' + Object.entries(SORTK).map(([k, o]) => '<button class="chip ' + (ks.includes(k) ? 'on' : '') + '" aria-pressed="' + ks.includes(k) + '" data-act="sort2" data-v="' + k + '">' + o.l + '</button>').join('') + '</div>';
+}
+function sortNote() {
+  const ks = curSorts(); if (ks.length < 2) return '';
+  return '<p class="xs mut" style="margin:0">Combined: each trade is ranked on ' + ks.map((k) => SORTK[k].l.toLowerCase()).join(' + ') + ' together, best mix first.</p>';
+}
+Object.assign(ACT, {
+  sort2: (el) => {
+    const k = el.dataset.v, ks = curSorts().slice(), i = ks.indexOf(k);
+    if (i >= 0) { if (ks.length > 1) ks.splice(i, 1); } else ks.push(k);
+    S.sorts = ks; const m = SMAP.indexOf(ks.find((x) => SMAP.includes(x))); if (m >= 0) S.sort = m;
+    S.showN = 25; UI.ranks = {}; save(); render();
+  },
+  sort: (el) => { S.sort = +el.dataset.v; S.sorts = [SMAP[S.sort]]; UI.ranks = {}; save(); render(); },
+});
+
+// ---------- trading profiles: one tap sets every filter to match a style ----------
+const PROFILES = {
+  high: { n: 'High risk, high reward', s: 'High risk', d: 'Big-profit trades, riskier ones mixed in. Bigger swings, bigger wins.',
+    f: { filt: true, risk: 'mixed', time: 1440, minProfit: 2.5e5, maxLoss: 1e15, price: '0-0', minVol: 0, heatFilter: 'all', onlySafe: false }, sorts: ['profit'] },
+  med: { n: 'Medium risk', s: 'Medium', d: 'A bit of everything: good profit, safe ones first. The everyday profile.',
+    f: { filt: true, risk: 'first', time: 240, minProfit: 5e4, maxLoss: 2e7, price: '0-0', minVol: 10, heatFilter: 'nolava', onlySafe: false }, sorts: ['best', 'profit'] },
+  low: { n: 'Low and slow', s: 'Low and slow', d: 'Easy, near-certain flips that sell quickly. Small, steady profit, no surprises.',
+    f: { filt: true, risk: 'safe', time: 120, minProfit: 2e4, maxLoss: 5e6, price: '0-0', minVol: 30, heatFilter: 'nolava', onlySafe: false }, sorts: ['safe', 'profit'] },
+};
+function activeProfile() {
+  const ks = curSorts().join('|');
+  for (const [k, P] of Object.entries(PROFILES)) if (Object.entries(P.f).every(([a, b]) => String(S[a]) === String(b)) && P.sorts.join('|') === ks) return k;
+  return '';
+}
+function profilePicker() {
+  const a = activeProfile();
+  return '<section class="card sprof" aria-label="Trading profile"><div class="row"><h2>Trading profile</h2><span class="s mut">' + (a ? 'On: ' + PROFILES[a].s : S.filt ? 'Your own filters' : 'Off') + '</span></div>' +
+    '<p class="xs mut" style="margin:0">Pick one and Discover\'s filters and sorting switch to match it. Change any filter later and it becomes your own mix.</p>' +
+    Object.entries(PROFILES).map(([k, P]) => '<button class="sprof-o' + (a === k ? ' on' : '') + '" data-act="prof" data-v="' + k + '" aria-pressed="' + (a === k) + '"><span class="sr-t">' + P.n + '</span><span class="sr-s">' + P.d + '</span></button>').join('') +
+    '<button class="sprof-o' + (!a && !S.filt ? ' on' : '') + '" data-act="prof" data-v=""><span class="sr-t">No profile</span><span class="sr-s">Show everything that makes a profit, safe ones first.</span></button></section>';
+}
+Object.assign(ACT, {
+  prof: (el) => {
+    const k = el.dataset.v, P = PROFILES[k];
+    if (P) { Object.assign(S, P.f); S.sorts = P.sorts.slice(); const m = SMAP.indexOf(P.sorts.find((x) => SMAP.includes(x))); if (m >= 0) S.sort = m; }
+    else { S.filt = false; S.risk = 'first'; S.onlySafe = false; S.sorts = ['profit']; S.sort = 1; }
+    S.fset = ''; S.showN = 25; UI.ranks = {}; UI.fd = null; save(); render(); toast(P ? P.n + ' profile on: Discover now shows ' + P.s.toLowerCase() + ' trades' : 'Profile off: showing everything');
+  },
+  pv: (el) => { UI.pv = el.dataset.v; render(); },
+});
+
+// ---------- every finished trade, matched to its buys (first in, first out), with the profiles it fits ----------
+let TRC = { k: '', v: [] };
+function tradeRecs() {
+  const rows = allTx(); if (!rows.length) return [];
+  const key = rows.length + '|' + rows[0].t; if (TRC.k === key) return TRC.v;
+  const asc = rows.slice().sort((a, b) => a.t - b.t), q = {}, parts = {}, out = [];
+  for (const c of Engine.allRecipes(true)) if (c.outs.length === 1 && !parts[c.outs[0].id]) parts[c.outs[0].id] = c.ins.filter((x) => !x.rune).map((x) => ({ id: x.id, n: x.qty / c.outs[0].qty }));
+  const take = (id, n, before) => { const a = q[id] || []; let first = 0; while (n > 1e-9 && a.length && a[0].t <= before) { const u = Math.min(n, a[0].q); if (!first) first = a[0].t; a[0].q -= u; n -= u; if (a[0].q <= 1e-9) a.shift(); } return first; };
+  for (const r of asc) {
+    if (r.s === 'b') { (q[r.id] = q[r.id] || []).push({ t: r.t, q: r.q }); continue; }
+    if (r.pr == null) continue;
+    let start = take(r.id, r.q, r.t), combo = false;
+    if (!start && parts[r.id]) for (const p of parts[r.id]) { const f = take(p.id, p.n * r.q, r.t); if (f) { combo = true; if (!start || f < start) start = f; } }
+    if (start && r.t - start > 3 * 86400) start = 0;
+    const gross = (r.p || 0) * r.q, cap = Math.max(1, gross - (r.tx || 0) - r.pr), held = start ? (r.t - start) / 3600 : null;
+    const pz = Engine.price(r.id), vol = pz ? pz.vol : 0;
+    const high = cap >= 25e6 || vol < 15 || (held != null && held > 3) || Math.abs(r.pr) >= 1e6;
+    const low = cap <= 8e6 && vol >= 40 && (held == null || held <= 1) && Math.abs(r.pr) < 5e5;
+    const med = (cap >= 1e6 && cap <= 60e6 && (held == null || held <= 4)) || (!high && !low);
+    out.push({ id: r.id, t: r.t, start, held, pr: r.pr, q: r.q, cap, combo, vol, prof: { high, med, low } });
+  }
+  TRC = { k: key, v: out }; return out;
+}
+const unionHrs = (list) => { const s = list.filter((x) => x.start).map((x) => [x.start, Math.max(x.t, x.start + 300)]).sort((a, b) => a[0] - b[0]); let tot = 0, a = 0, b = 0; for (const x of s) { if (x[0] > b) { tot += b - a; a = x[0]; b = x[1]; } else b = Math.max(b, x[1]); } return (tot + b - a) / 3600; };
+function statsOf(list) {
+  const n = list.length, w = list.filter((x) => x.pr > 0), pr = list.reduce((t, x) => t + x.pr, 0), hrs = unionHrs(list), hl = list.filter((x) => x.held != null);
+  return { n, w: w.length, wr: n ? w.length / n : 0, pr, hrs, perH: hrs > 0.05 ? pr / hrs : null, avg: n ? pr / n : 0, held: hl.length ? hl.reduce((t, x) => t + x.held, 0) / hl.length : null, cap: n ? list.reduce((t, x) => t + x.cap, 0) / n : 0 };
+}
+const nmR = (r) => esc(Engine.name(r.id) || '?') + (r.q > 1 ? ' x' + full(r.q) : '');
+const recLine = (r) => '<a class="line s" href="#/item/i' + r.id + '"><span>' + nmR(r) + '<br><span class="xs mut">' + new Date(r.t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (r.held != null ? ' · held ' + hrsTxt(r.held) : '') + '</span></span><b class="num ' + (r.pr >= 0 ? 'g' : 'r') + '">' + FS(r.pr) + '</b></a>';
+function statGrid(s) {
+  const c = (l, v, cls) => '<div><div class="xs mut">' + l + '</div><div class="num ' + (cls || '') + '">' + v + '</div></div>';
+  return '<div class="grid3 sstats">' + c('Profit', FS(s.pr), s.pr >= 0 ? 'g' : 'r') + c('Win rate', Math.round(s.wr * 100) + '%') + c('Trades', s.n) +
+    c('Per hour', s.perH != null ? FS(s.perH) : '–', s.perH > 0 ? 'g' : '') + c('Avg per trade', FS(s.avg), s.avg >= 0 ? 'g' : 'r') + c('Avg hold', s.held != null ? hrsTxt(s.held) : '–') + '</div>';
+}
+function itemCounts(list) {
+  const m = {}; for (const r of list) { const o = m[r.id] || (m[r.id] = { id: r.id, n: 0, pr: 0, last: 0 }); o.n++; o.pr += r.pr; o.last = Math.max(o.last, r.t); }
+  return Object.values(m);
+}
+const itemLine = (o) => '<a class="line s" href="#/item/i' + o.id + '"><span>' + esc(Engine.name(o.id) || '?') + '<br><span class="xs mut">' + o.n + ' trade' + (o.n === 1 ? '' : 's') + '</span></span><b class="num ' + (o.pr >= 0 ? 'g' : 'r') + '">' + FS(o.pr) + '</b></a>';
+
+// ---------- what your trades say about you ----------
+function tendencies(list) {
+  const out = []; if (list.length < 3) return out;
+  const blocks = {}; for (const r of list) { const h = new Date(r.t * 1000).getHours(), b = Math.floor(h / 2) * 2; blocks[b] = (blocks[b] || 0) + r.pr; }
+  const bb = Object.entries(blocks).sort((a, b) => b[1] - a[1])[0];
+  if (bb && bb[1] > 0) out.push('Your best hours: <b>' + String(bb[0]).padStart(2, '0') + ':00 to ' + String(+bb[0] + 2).padStart(2, '0') + ':00</b> (' + FS(bb[1]) + ' from sales in that window).');
+  const w = list.filter((x) => x.pr > 0 && x.held != null), l = list.filter((x) => x.pr <= 0 && x.held != null), av = (a) => a.reduce((t, x) => t + x.held, 0) / a.length;
+  if (w.length && l.length) { const aw = av(w), al = av(l); out.push(al > aw * 1.3 ? 'You hold losing trades longer (' + hrsTxt(al) + ') than winners (' + hrsTxt(aw) + '). Selling a losing trade sooner frees the slot for a winner.' : 'Winners take about ' + hrsTxt(aw) + ' and losers ' + hrsTxt(al) + ': you cut losing trades at a good pace.'); }
+  const cb = list.filter((x) => x.combo), fl = list.filter((x) => !x.combo);
+  if (cb.length && fl.length) { const pc = cb.reduce((t, x) => t + x.pr, 0), pf = fl.reduce((t, x) => t + x.pr, 0); out.push('Combos: ' + cb.length + ' trades, ' + FS(pc) + '. Flips: ' + fl.length + ' trades, ' + FS(pf) + '. ' + (pc / cb.length > pf / fl.length ? 'Each combo earns more than each flip for you.' : 'Each flip earns more than each combo for you.')); }
+  const big = list.filter((x) => x.cap >= 25e6), small = list.filter((x) => x.cap < 25e6), wr = (a) => Math.round(a.filter((x) => x.pr > 0).length / a.length * 100);
+  if (big.length >= 2 && small.length >= 2) out.push('Big trades (over 25m in): ' + wr(big) + '% win. Smaller trades: ' + wr(small) + '% win.');
+  const ic = itemCounts(list).filter((o) => o.n >= 1), byH = list.filter((x) => x.held != null && x.held > 0.02 && x.pr > 0).map((x) => ({ x, ph: x.pr / Math.max(x.held, 0.1) })).sort((a, b) => b.ph - a.ph)[0];
+  if (byH) out.push('Fastest money: <b>' + esc(Engine.name(byH.x.id) || '?') + '</b> made ' + FS(byH.x.pr) + ' in ' + hrsTxt(byH.x.held) + ' (' + FS(byH.ph) + '/hr).');
+  const loser = ic.filter((o) => o.pr < 0).sort((a, b) => a.pr - b.pr)[0];
+  if (loser) out.push('Costs you the most: <b>' + esc(Engine.name(loser.id) || '?') + '</b> (' + FS(loser.pr) + ' over ' + loser.n + ' trade' + (loser.n === 1 ? '' : 's') + '). Worth a second look before trading it again.');
+  return out;
+}
+
+// ---------- one quick, easy item to trade more often ----------
+function tradeMoreTip(list) {
+  const ic = {}; for (const o of itemCounts(list)) ic[o.id] = o;
+  const now = Date.now() / 1000, cand = picks('flips', false, true).concat(picks('combine', false, true)).filter((x) => x.c.t1 <= 45 && x.p.total > 0 && !isRisky(x));
+  let best = null;
+  for (const x of cand) {
+    const id = x.c.outs[0].id, o = ic[id], won = o && o.pr > 0, recent = o ? list.filter((r) => r.id === id && now - r.t < 7 * 86400).length : 0;
+    const sc = x.p.perHour * (won ? 1.6 : 1) / (1 + recent);
+    if (!best || sc > best.sc) best = { x, sc, o, recent };
+  }
+  if (!best) return '';
+  const { x, o } = best, rounds = Math.max(1, Math.min(3, Math.floor(240 / Math.max(x.c.t1, 15)))), month = x.p.total * rounds * 30;
+  return '<section class="card stip"><h2>Trade this more often</h2>' + sRow({ href: '#/item/' + x.c.key, id: 0, t: shortName(x.c), s: 'Quick and easy · ~' + T(x.c.t1) + ' to buy and sell · ' + FS(x.p.perHour) + '/hr', v: FS(x.p.total), cls: 'up' }) +
+    '<p class="s" style="margin:0">' + (o ? 'You made ' + FS(o.pr) + ' on it over ' + o.n + ' trade' + (o.n === 1 ? '' : 's') + (best.recent ? '' : ', but not in the last week') + '. ' : 'You have not traded it yet. ') +
+    'It sells fast and passes every safety check. Doing it ' + rounds + ' time' + (rounds === 1 ? '' : 's') + ' a day adds about <b class="g">' + FS(month) + '</b> a month.</p></section>';
+}
+
+// ---------- the month forecast ----------
+function monthForecast(list) {
+  const st = Sync.cached() || {}, days = st.days || {}, now = new Date(), ym = ymd(now).slice(0, 7), today = ymd(now);
+  const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), left = dim - now.getDate();
+  const keys = Object.keys(days).sort(), active = keys.filter((k) => (days[k][2] || 0) > 0);
+  if (!active.length) return '';
+  const mtd = keys.filter((k) => k.slice(0, 7) === ym).reduce((t, k) => t + (days[k][0] || 0), 0);
+  const first = new Date(keys[0] + 'T00:00:00'), span = Math.max(1, Math.round((now - first) / 864e5) + 1), ratio = Math.min(1, active.length / span);
+  // a finished day counts in full; today counts only if it is already a typical day
+  const full = active.filter((k) => k !== today).map((k) => days[k][0]), td = days[today] ? days[today][0] : 0;
+  const sample = full.length ? full : [td];
+  const avgDay = sample.reduce((t, v) => t + v, 0) / sample.length;
+  // hours you trade on a day, and your real rate, from the matched trades
+  const byDay = {}; for (const r of list) { const d = ymd(new Date(r.t * 1000)); (byDay[d] = byDay[d] || []).push(r); }
+  const dh = Object.values(byDay).map((a) => unionHrs(a)).filter((h) => h > 0), hDay = dh.length ? dh.reduce((t, v) => t + v, 0) / dh.length : 0;
+  const mh = myHour(), rate = mh ? mh.all : null;
+  const byRate = rate != null && hDay ? rate * hDay : null, perDay = byRate != null ? (avgDay + byRate) / 2 : avgDay;
+  const fc = mtd + left * ratio * perDay;
+  const srt = sample.slice().sort((a, b) => a - b), pq = (p) => srt[Math.min(srt.length - 1, Math.floor(p * srt.length))];
+  const lo = srt.length >= 4 ? mtd + left * ratio * pq(0.25) : mtd + (fc - mtd) * 0.65, hi = srt.length >= 4 ? mtd + left * ratio * pq(0.75) : mtd + (fc - mtd) * 1.35;
+  const daysTxt = active.length + ' trading day' + (active.length === 1 ? '' : 's');
+  return '<section class="card sfc"><div class="row"><h2>Month forecast</h2><span class="s mut">' + now.toLocaleDateString(undefined, { month: 'long' }) + '</span></div>' +
+    '<div class="sbig ' + (fc >= 0 ? 'g' : 'r') + '">' + FS(fc) + '</div><div class="s mut" style="margin-top:-6px">expected by the end of the month (range ' + FS(Math.min(lo, hi)) + ' to ' + FS(Math.max(lo, hi)) + ')</div>' +
+    '<div class="grid3 sstats"><div><div class="xs mut">So far</div><div class="num ' + (mtd >= 0 ? 'g' : 'r') + '">' + FS(mtd) + '</div></div><div><div class="xs mut">Per trading day</div><div class="num">' + FS(perDay) + '</div></div><div><div class="xs mut">Days left</div><div class="num">' + left + '</div></div></div>' +
+    '<p class="xs mut" style="margin:0">How: so far this month + days left × how often you trade (' + Math.round(ratio * 100) + '% of days) × a trading day\'s profit. A day\'s profit mixes your average day (' + FS(avgDay) + ')' +
+    (byRate != null ? ' with your real rate (' + FS(rate) + '/hr × ' + hrsTxt(hDay) + ' of trades a day = ' + FS(byRate) + ')' : '') + '. Based on ' + daysTxt + (active.length < 7 ? ': it gets more accurate every day you trade.' : '.') + '</p></section>';
+}
+
+// ---------- the Profile tab ----------
+function vProfile() {
+  const all = tradeRecs(), v = PROFILES[UI.pv] ? UI.pv : 'all', list = v === 'all' ? all : all.filter((r) => r.prof[v]);
+  let h = '<div class="top"><div><h1>Profile</h1><div class="s mut">Your trading style and stats</div></div><div class="tr"><a class="back" href="#/settings" aria-label="Settings">' + ICON.gear + '</a></div></div>';
+  h += profilePicker();
+  if (!all.length) return h + '<div class="empty">Your stats show here after your first sale.</div>' + setLink();
+  h += '<div class="seg in sseg">' + [['all', 'All'], ['high', 'High risk'], ['med', 'Medium'], ['low', 'Low and slow']].map(([k, l]) => '<button class="' + (v === k ? 'on' : '') + '" data-act="pv" data-v="' + k + '">' + l + '</button>').join('') + '</div>';
+  const s = statsOf(list);
+  h += '<section class="card"><div class="row"><h2>' + (v === 'all' ? 'All your trades' : PROFILES[v].n) + '</h2><span class="s mut">since ' + new Date(all[0].t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + '</span></div>' +
+    (list.length ? statGrid(s) : '<p class="s mut" style="margin:0">No trades fit this profile yet.</p>') +
+    (v === 'all' ? '' : '<p class="xs mut" style="margin:0">' + ({ high: 'Trades with 25m+ in, slow items (under 15 trades/hr), held over 3h, or a 1m+ swing.', med: 'Trades with 1m to 60m in, done within 4 hours, plus anything that is neither high nor low.', low: 'Trades under 8m in, busy items (40+ trades/hr), done within an hour, swing under 500k.' })[v] + ' A trade can fit more than one profile.</p>') + '</section>';
+  if (v === 'all') {
+    h += '<section class="card sptab"><h2>By profile</h2>' + Object.entries(PROFILES).map(([k, P]) => { const t = statsOf(all.filter((r) => r.prof[k])); return '<button class="line s" data-act="pv" data-v="' + k + '"><span>' + P.n + '<br><span class="xs mut">' + t.n + ' trades · ' + Math.round(t.wr * 100) + '% win' + (t.perH != null ? ' · ' + FS(t.perH) + '/hr' : '') + '</span></span><b class="num ' + (t.pr >= 0 ? 'g' : 'r') + '">' + FS(t.pr) + '</b></button>'; }).join('') + '</section>';
+    h += monthForecast(all) + tradeMoreTip(all);
+  }
+  if (list.length) {
+    const win = list.filter((r) => r.pr > 0).sort((a, b) => b.pr - a.pr).slice(0, 3), los = list.filter((r) => r.pr <= 0).sort((a, b) => a.pr - b.pr).slice(0, 3);
+    h += '<section class="card"><h2>Biggest winners</h2>' + (win.length ? win.map(recLine).join('') : '<p class="s mut" style="margin:0">None yet.</p>') + '</section>';
+    h += '<section class="card"><h2>Biggest losers</h2>' + (los.length ? los.map(recLine).join('') : '<p class="s mut" style="margin:0">No losing trades. Nice.</p>') + '</section>';
+    const ic = itemCounts(list), most = ic.slice().sort((a, b) => b.n - a.n || b.pr - a.pr).slice(0, 5), least = ic.length > 5 ? ic.slice().sort((a, b) => a.n - b.n || b.pr - a.pr).slice(0, 3) : [];
+    h += '<section class="card"><h2>Most traded</h2>' + most.map(itemLine).join('') + '</section>';
+    if (least.length) h += '<section class="card"><h2>Least traded</h2>' + least.map(itemLine).join('') + '</section>';
+    const td = tendencies(list);
+    if (td.length) h += '<section class="card"><h2>Your tendencies</h2><ul class="s stend">' + td.map((x) => '<li>' + x + '</li>').join('') + '</ul></section>';
+  }
+  return h + setLink();
+}
+const setLink = () => '<a class="btn ghost" href="#/settings">Settings</a>';
+if (!ICON.gear) ICON.gear = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>';
+const _render3 = render;
+render = function () {
+  if (UI.route === 'profile') {
+    const v = $('#view'); try { v.innerHTML = vProfile(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
+    const nav = $('#nav'); if (S.simple && nav.dataset.mode !== 's') { nav.innerHTML = NAV_SIMPLE; nav.dataset.mode = 's'; }
+    nav.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.tab === 'profile'));
+    return;
+  }
+  _render3();
+  if (UI.route === 'settings' && S.simple) $('#nav').querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.tab === 'profile'));
+};
+function profLine() { const a = activeProfile(); return '<a class="xs sprofline" href="#/profile">Profile: <b>' + (a ? PROFILES[a].n : S.filt ? 'your own filters' : 'none') + '</b> · change</a>'; }
+const _vSettings41 = vSettings;
+vSettings = function () { const full = _vSettings41(), i = full.indexOf('<section'); return i < 0 ? full + profilePicker() : full.slice(0, i) + profilePicker() + full.slice(i); };

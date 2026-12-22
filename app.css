@@ -440,3 +440,13 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .swl .line{color:inherit;text-decoration:none;border-top:1px solid var(--line2);padding-top:7px}
 .swl-bar{height:8px;border-radius:5px;background:#FF8A7A55;overflow:hidden}.swl-bar span{display:block;height:100%;background:var(--green);border-radius:5px}
 .sstale{padding:9px 12px;border-radius:10px;border:1px solid #5A4A26;background:#2A2315;font-size:.82rem}
+/* v41: profiles + Profile tab */
+.sprof { gap: 8px; }
+.sprof-o { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.sprof-o.on { border-color: var(--gold, #d4a640); background: rgba(212,166,64,.10); }
+.sprof-o .sr-s { white-space: normal; }
+.sprofline { display: block; color: var(--mut, #9aa); text-decoration: none; margin: 2px 2px 0; }
+.sprofline b { color: var(--gold, #d4a640); font-weight: 600; }
+.sptab .line, .card button.line { width: 100%; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; padding-left: 0; padding-right: 0; }
+.stend { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; line-height: 1.4; }
+.stip .srow { margin: 0; }
