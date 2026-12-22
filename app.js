@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v35';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v36';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -1489,9 +1489,12 @@ function histChart(pts, step) {
 // a row: [item id, 0 buy / 1 sale, qty, price each, time, profit, tax, sale id, likely]
 function allTx() {
   let rows = Sync.history();
-  if (!rows.length) {   // no history message yet: use the recent sales and buys from the status message
-    const st = Sync.cached() || {};
-    rows = (st.buys || []).map((b) => [b.it, 0, b.q, null, b.t]).concat((st.recent || []).map((c) => [idByName(c.n) || 0, 1, c.q, c.p, c.t, c.m > 0 ? null : c.pr, c.tx, c.c, c.e ? 1 : 0]));
+  const st = Sync.cached() || {};
+  const live = (st.buys || []).map((b) => [b.it, 0, b.q, null, b.t]).concat((st.recent || []).map((c) => [idByName(c.n) || 0, 1, c.q, c.p, c.t, c.m > 0 ? null : c.pr, c.tx, c.c, c.e ? 1 : 0]));
+  if (!rows.length) rows = live;   // no history message yet: use the recent sales and buys from the status message
+  else {   // v36: the history comes at most hourly; add the newer sales and buys the status message already has
+    const top = rows.reduce((m, r) => Math.max(m, r[4] || 0), 0), seen = new Set(rows.map((r) => r[0] + '|' + r[1] + '|' + r[4]));
+    rows = rows.concat(live.filter((r) => r[4] > top - 3600 && !seen.has(r[0] + '|' + r[1] + '|' + r[4])));
   }
   return rows.map((r) => ({ id: r[0], s: r[1] ? 's' : 'b', q: r[2], p: r[3], t: r[4], pr: r[5], tx: r[6] || 0, cid: r[7], est: !!r[8] })).sort((a, b) => b.t - a.t);
 }

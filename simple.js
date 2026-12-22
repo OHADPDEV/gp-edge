@@ -49,14 +49,14 @@ const _vNowFull = vNow;
 function vNowSimple() {
   const s = stats(UI.period > 3 ? 0 : UI.period), m = money(), st = Sync.cached();
   let h = '<div class="top"><div class="brand"><img class="logo" src="icons/logo-coin.png" alt=""><div><h1>Coffer</h1>' + liveLine() + '</div></div><div class="tr">' + wrench() + '</div></div>';
-  h += moodBanner();
+  h += staleNote() + moodBanner();
   // the big number
   h += '<section class="shero" aria-label="Your profit"><div class="xs mut">' + ['Profit today', 'Profit this week', 'Profit this month', 'Profit this year'][UI.period > 3 ? 0 : UI.period] + '</div>' +
     '<div class="sbig ' + (s && s.p < 0 ? 'r' : 'g') + '">' + (s ? FS(s.p) : '–') + '</div>' +
     '<div class="s mut">' + (m.stack ? 'Stack ' + F(m.stack) + ' · free to use <span class="g">' + F(m.free) + '</span>' : 'Set your GP stack in Trades') + (s ? ' · ' + s.n + ' sale' + (s.n === 1 ? '' : 's') : '') + '</div>' +
     (s && s.pts.length > 1 ? spark(s.pts, 96, s.p >= 0 ? '#5BD68A' : '#FF8A7A', true) : '<div class="sflat"></div>') +
     '<div class="sper">' + ['1D', '1W', '1M', '1Y'].map((l, i) => '<button class="' + ((UI.period > 3 ? 0 : UI.period) === i ? 'on' : '') + '" data-act="period" data-i="' + i + '">' + l + '</button>').join('') + '</div></section>';
-  h += hourTiles();
+  h += hourTiles() + winLossCard();
   // what you are in right now
   h += comboRows();
   const held = st ? [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.pos && !comboOf(x.id)) : [];
@@ -254,6 +254,30 @@ function hourTiles() {
   return '<div class="grid2 shour"><div><div class="xs mut">Expected now</div><div class="num ' + (e.gp > 0 ? 'g' : '') + '">' + (e.gp > 0 ? FS(e.gp) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + e.n + ' pick' + (e.n === 1 ? '' : 's') + ' in your slots: each trade\'s profit ÷ its buy-to-sell time</div></div>' +
     '<div><div class="xs mut">Your real rate</div><div class="num ' + (mh && mh.all < 0 ? 'r' : 'g') + '">' + (mh ? FS(mh.all) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + (mh ? FS(mh.pr) + ' ÷ ' + hrsTxt(mh.hrs) + ' of trades running (' + mh.n + ' sales)' + (mh.today != null ? ' · today ' + FS(mh.today) + '/hr' : '') : 'no timed sales yet') + '</div></div></div>' +
     '<a class="sbesttile" href="#/best"><div><div class="xs mut">Best possible right now</div><div class="num g">' + (b.gp > 0 ? FS(b.gp) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + b.n + ' optimized trades for your 8 slots · tap to see them</div></div><span class="gold">&#8250;</span></a>';
+}
+// ---------- v36: wins vs losses for the period picked above (1D / 1W / 1M / 1Y), with the top winner and top loser ----------
+function winLoss() {
+  const i = UI.period > 3 ? 0 : UI.period, [a, b] = rangeFor(i);
+  const sales = allTx().filter((r) => r.s === 's' && r.pr != null && (() => { const d = ymd(new Date(r.t * 1000)); return d >= a && d <= b; })());
+  const w = sales.filter((r) => r.pr > 0), l = sales.filter((r) => r.pr <= 0), sum = (x) => x.reduce((t, r) => t + r.pr, 0);
+  const top = w.slice().sort((x, y) => y.pr - x.pr)[0], bot = l.slice().sort((x, y) => x.pr - y.pr)[0];
+  return { n: sales.length, w: w.length, l: l.length, gw: sum(w), gl: sum(l), top, bot };
+}
+function winLossCard() {
+  const s = winLoss(); if (!s.n) return '';
+  const pw = Math.round(s.w / s.n * 100), nm = (r) => esc(Engine.name(r.id) || '?') + (r.q > 1 ? ' x' + full(r.q) : '');
+  return '<section class="card swl"><div class="row"><h2>Wins vs losses</h2><span class="s mut">' + ['today', 'this week', 'this month', 'this year'][UI.period > 3 ? 0 : UI.period] + '</span></div>' +
+    '<div class="swl-bar" role="img" aria-label="' + pw + '% of sales made money"><span style="width:' + pw + '%"></span></div>' +
+    '<div class="grid2"><div><div class="xs mut">Wins</div><div class="num g">' + s.w + ' · ' + FS(s.gw) + '</div></div><div style="text-align:right"><div class="xs mut">Losses</div><div class="num r">' + s.l + ' · ' + FS(s.gl) + '</div></div></div>' +
+    '<div class="s mut">' + pw + '% of ' + s.n + ' sale' + (s.n === 1 ? '' : 's') + ' made money</div>' +
+    (s.top ? '<a class="line s" href="#/item/i' + s.top.id + '"><span><span class="xs mut">Top winner</span><br>' + nm(s.top) + '</span><b class="num g">' + FS(s.top.pr) + '</b></a>' : '') +
+    (s.bot ? '<a class="line s" href="#/item/i' + s.bot.id + '"><span><span class="xs mut">Top loser</span><br>' + nm(s.bot) + '</span><b class="num r">' + FS(s.bot.pr) + '</b></a>' : '') + '</section>';
+}
+// trades come from the PC watcher; say so when they have not updated for a while
+function staleNote() {
+  const st = Sync.cached(); if (!st || !st.at) return '';
+  const age = Date.now() / 1000 - st.at; if (age < 900) return '';
+  return '<div class="sstale">Your trades last updated ' + ago(age) + '. Is the PC on and RuneLite open? New sales show here as soon as it reconnects.</div>';
 }
 // ---------- item page ----------
 const _vItemFull = vItem;
