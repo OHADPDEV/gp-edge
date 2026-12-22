@@ -1298,3 +1298,84 @@ sRow = function (o) {
   try { const c = Engine.byKey(o.href.slice(7)); if (c && c.ageMin >= 60) h = h.replace('<div class="sr-s">', '<div class="sr-lim"><span class="soff old">last trade ' + T(Math.round(c.ageMin)) + ' ago</span></div><div class="sr-s">'); } catch (e) { console.error(e); }
   return h;
 };
+
+// ======================= v49: sector boxes on Discover (under the filters, one set per tab) =======================
+// The tab still opens on the full list (filters and sorting as before); a sector box narrows it, tap it again to see everything.
+const SI = (d) => '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
+const SICON = {
+  gem: SI('<path d="M6 3h12l3 6-9 12L3 9z"/><path d="M3 9h18M9 3l3 6 3-6M12 9v12"/>'),
+  helm: SI('<path d="M4 14a8 8 0 0 1 16 0v4H4z"/><path d="M9 18v-5h6v5M12 6V3"/>'),
+  set: SI('<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>'),
+  shield: SI('<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>'),
+  crystal: SI('<path d="M12 2l5 7-5 13-5-13z"/><path d="M7 9h10"/>'),
+  boot: SI('<path d="M7 3h5v9l7 3v4H5V3z"/><path d="M5 19h14"/>'),
+  ring: SI('<circle cx="12" cy="14" r="6"/><path d="M9 4h6l-3 4z"/>'),
+  sword: SI('<path d="M14 4h6v6L9 21l-3-3z"/><path d="M5 15l4 4M3 21l3-3"/>'),
+  apart: SI('<path d="M4 12h6M14 12h6M7 8l-3 4 3 4M17 8l3 4-3 4"/>'),
+  bolt: SI('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>'),
+  wave: SI('<path d="M3 17l4-6 4 4 4-8 6 10"/>'),
+  pct: SI('<path d="M5 19L19 5"/><circle cx="7" cy="7" r="2.5"/><circle cx="17" cy="17" r="2.5"/>'),
+  coin: SI('<circle cx="12" cy="12" r="8"/><path d="M12 7v10M9.5 9.5h4a1.5 1.5 0 0 1 0 3h-3a1.5 1.5 0 0 0 0 3h4"/>'),
+  flask: SI('<path d="M9 3h6M10 3v6L5 19a1.5 1.5 0 0 0 1.3 2h11.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7.5 15h9"/>'),
+  arrow: SI('<path d="M4 20L20 4M14 4h6v6M4 20l2-5 3 3z"/>'),
+  log: SI('<rect x="3" y="8" width="18" height="8" rx="4"/><circle cx="17" cy="12" r="2"/>'),
+  spark: SI('<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5L18 18M6 18l2.5-2.5M15.5 8.5L18 6"/>'),
+  herb: SI('<path d="M12 21V10M12 10c0-4 3-7 7-7 0 4-3 7-7 7zM12 14c0-3-2.5-5-6-5 0 3 2.5 5 6 5z"/>'),
+  all: SI('<path d="M4 6h16M4 12h16M4 18h16"/>'),
+};
+const rx = (re) => (c) => re.test(c.name);
+const SECTORS = {
+  combine: [
+    { k: 'big', t: 'Expensive', i: 'gem', f: (c) => c.cost >= 5e7 },
+    { k: 'mt', t: 'Masori & Torva', i: 'helm', f: rx(/masori|torva/i) },
+    { k: 'sets', t: 'Set building', i: 'set', f: (c) => c.type === 'ge_set' },
+    { k: 'shield', t: 'Shields & wards', i: 'shield', f: rx(/spirit shield|ward\b|dragonfire|wyvern/i) },
+    { k: 'crystal', t: 'Crystal', i: 'crystal', f: rx(/saeldor|faerdhinen|crystal/i) },
+    { k: 'boots', t: 'Boots', i: 'boot', f: rx(/boots/i) },
+    { k: 'jewel', t: 'Jewelry', i: 'ring', f: rx(/necklace|amulet|ring of|bracelet/i) },
+    { k: 'weapon', t: 'Weapons', i: 'sword', f: (c) => /godsword|lance|blowpipe|staff|wand|voidwaker|bow\b|chainmace|sceptre|saeldor|macuahuitl/i.test(c.name) && c.type !== 'ge_set' },
+    { k: 'apart', t: 'Take apart', i: 'apart', f: (c) => c.type === 'disassembly' },
+    { k: 'quick', t: 'Quick (30 min)', i: 'bolt', f: (c) => c.t1 <= 30 },
+  ],
+  flips: [
+    { k: 'big', t: 'Expensive', i: 'gem', f: (c) => c.cost >= 1e7 },
+    { k: 'vol', t: 'High volume', i: 'wave', f: (c) => c.vol >= 500 },
+    { k: 'quick', t: 'Quick (10 min)', i: 'bolt', f: (c) => c.t1 <= 10 },
+    { k: 'margin', t: 'Big margin', i: 'pct', f: (c) => c.cost > 0 && c.profit / c.cost >= 0.03 },
+    { k: 'cheap', t: 'Under 100k', i: 'coin', f: (c) => c.cost < 1e5 },
+    { k: 'gear', t: 'Weapons & armour', i: 'sword', f: rx(/sword|scimitar|whip|bow\b|crossbow|staff|wand|mace|hammer|axe|dagger|rapier|spear|hasta|claws|helm|platebody|platelegs|plateskirt|chainbody|shield|body|chaps|legs|boots|gloves|cape|coif|hood|robe/i) },
+    { k: 'jewel', t: 'Jewelry', i: 'ring', f: rx(/necklace|amulet|ring\b|ring of|bracelet/i) },
+    { k: 'supplies', t: 'Potions & food', i: 'flask', f: rx(/\(\d\)$|potion|brew|restore|shark|anglerfish|karambwan|manta|pie|stew|pizza/i) },
+    { k: 'ammo', t: 'Runes & ammo', i: 'arrow', f: rx(/ rune$|arrow|bolts?\b|dart|javelin|knife|chinchompa/i) },
+    { k: 'mats', t: 'Skilling stuff', i: 'log', f: rx(/logs|ore$|bar$|plank|seed|weed|grimy|hide|leather|essence|bones|ashes|scale|fang|herb|dust/i) },
+  ],
+  skilling: [
+    { k: 'bolts', t: 'Bolts', i: 'arrow', f: (c) => /bolts/i.test(c.name) && !/\(e\)/.test(c.name) },
+    { k: 'ench', t: 'Enchanting', i: 'spark', f: (c) => c.act === 3 || /\(e\)/.test(c.name) },
+    { k: 'ammo', t: 'Darts & arrows', i: 'bolt', f: rx(/darts|arrows/i) },
+    { k: 'herb', t: 'Herblore', i: 'herb', f: rx(/potion|clean|unf/i) },
+    { k: 'big', t: 'Most profit', i: 'gem', f: (c) => c.profit * Math.max(1, c.limit || 1) >= 1e6 },
+  ],
+};
+let SECF = null;
+const _picks49 = picks;
+picks = function (cat, a, b) { const r = _picks49(cat, a, b); return SECF && cat === SECF.cat ? r.filter((x) => SECF.f(x.c)) : r; };
+function sectorBar(cat) {
+  const list = SECTORS[cat]; if (!list) return '';
+  const all = picks(cat), cur = (UI.dsec || {})[cat] || '';
+  return '<section class="ssec" aria-label="Sectors"><div class="ssec-h"><span class="xs mut">Sectors</span>' + (cur ? '<button class="xs gold ssec-x" data-act="dsec" data-v="">Show all ' + all.length + '</button>' : '') + '</div><div class="ssec-g">' +
+    list.map((s) => { const n = all.filter((x) => s.f(x.c)).length; return '<button class="ssec-b' + (cur === s.k ? ' on' : '') + (n ? '' : ' none') + '" data-act="dsec" data-v="' + s.k + '" aria-pressed="' + (cur === s.k) + '">' + SICON[s.i] + '<span>' + esc(s.t) + '</span><b>' + n + '</b></button>'; }).join('') +
+    '</div></section>';
+}
+const _vDiscover49 = vDiscover;
+vDiscover = function () {
+  const cat = S.dcat || 'combine', cur = (UI.dsec || {})[cat], sec = cur ? (SECTORS[cat] || []).find((s) => s.k === cur) : null;
+  const bar = sectorBar(cat);
+  SECF = sec ? { cat, f: sec.f } : null;
+  let h; try { h = _vDiscover49(); } finally { SECF = null; }
+  const i = h.indexOf('<section class="slist">');
+  return i < 0 ? h + bar : h.slice(0, i) + bar + (sec ? '<p class="xs mut ssec-n">' + esc(sec.t) + ' only · tap it again to see everything</p>' : '') + h.slice(i);
+};
+ACT.dsec = (el) => { const cat = S.dcat || 'combine'; UI.dsec = UI.dsec || {}; const v = el.dataset.v; UI.dsec[cat] = UI.dsec[cat] === v ? '' : v; S.showN = 25; render(); };
+const _dcat49 = ACT.dcat;
+ACT.dcat = (el) => { UI.dsec = {}; return _dcat49(el); };   // a new tab opens on its full list
