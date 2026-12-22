@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v29';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v30';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -1008,7 +1008,7 @@ function openCombos() {
 // Every part held -> combine and sell now at the sell-at price, with the profit and a 24-hour price graph.
 // When the combined item sells, the PC watcher uses the parts up, so the card closes by itself.
 let COMBO_MEMO = { at: 0, list: [] };
-function combosNow() { if (Date.now() - COMBO_MEMO.at > 1500) COMBO_MEMO = { at: Date.now(), list: openCombos() }; return COMBO_MEMO.list; }
+function combosNow() { const k = ((Sync.cached() || {}).at || 0) + '|' + Engine.st.at.latest; if (Date.now() - COMBO_MEMO.at > 1500 || COMBO_MEMO.k !== k) COMBO_MEMO = { at: Date.now(), k, list: openCombos() }; return COMBO_MEMO.list; }   // redo as soon as new trades or prices arrive
 function comboOf(id) { return combosNow().find((x) => x.real.some((y) => y.id === id) || x.missing.some((y) => y.id === id && (Sync.cached()?.open || []).some((o) => o.it === id && o.s === 'b'))); }
 function miniSellChart(id, sellAt) {
   const hs = hist7(id); if (!hs) return '<p class="xs mut" style="margin:0">Loading the last 24 hours of prices…</p>';
