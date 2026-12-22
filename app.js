@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v54';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v55';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -563,7 +563,7 @@ function myTrade(c, id) {
     const iid = c ? c.id : id, p = Engine.price(iid); if (!p) return null;
     const h = hold[iid], off = offerFor(iid);
     if (!h && !(off && (off.g || 0) > 0)) return null;
-    const q = h ? h.q : 0, paid = h ? h.paid : 0, left = off ? Math.max(0, off.q - (off.g || 0)) : 0, sell = p.sell, net = sell - Engine.tax(sell);
+    const q = h ? h.q : 0, paid = h ? h.paid : 0, left = off ? Math.max(0, off.q - (off.g || 0)) : 0, sell = p.sell, net = sell - Engine.tax(sell, iid);
     return { flip: true, bought: q ? [{ n: Engine.name(iid), q, at: paid }] : [], left: left ? [{ n: Engine.name(iid), q: left, at: off.p, offer: true }] : [], sellN: Engine.name(iid), sell, sq: q + left,
       total: q * (net - paid) + left * (net - (off ? off.p : 0)), stuckId: iid };
   }
@@ -749,7 +749,7 @@ function recipeFromLast(r) {
   }
   for (const [id, q] of r.out) {
     const e = estSell(id); if (!e.v) any = true;
-    sell += e.v * q; tax += Engine.tax(e.v) * q; outs.push({ id, q, v: e.v, src: e.src });
+    sell += e.v * q; tax += Engine.tax(e.v, id) * q; outs.push({ id, q, v: e.v, src: e.src });
     const s = staleInfo(id); if (s) warn.push(s);
   }
   if (r.fee) cost += r.fee;
@@ -790,7 +790,7 @@ function waysCard(id, curKey) {
   const fr = fp <= 0 ? null : fc && fc.risky ? fc.risky : safeP <= 0 ? ['only profits if it sells at the very top of its usual price'] : !fc ? ['not enough recent trades to count on it'] : null;
   if (b.v || s.v) rows.push({ kind: 'Flip it', title: 'Buy ' + nm + ', sell ' + nm, href: '#/item/' + (fc ? fc.key : 'i' + id), here: curKey === 'f' + id || curKey === 'i' + id,
     buy: '<span class="num">' + full(b.v) + '</span> <span class="xs mut">offer</span>' + tagSrc(b.src), sell: '<span class="num">' + full(s.v) + '</span> <span class="xs mut">offer</span>' + tagSrc(s.src), tax: t, profit: fp, risky: fr, old: !p || (sw && sw.old > 3600), warn: sw ? [sw] : [],
-    note: fp <= 0 ? 'The gap between buy and sell is smaller than the 2% tax. Buying ' + nm + ' to resell loses money right now.' : fr ? 'Risky: ' + esc(fr.join(', ')) + '.' : p ? 'Selling right away instead: ' + FS(p.low - Engine.tax(p.low) - p.buy) + ' each.' : '' });
+    note: fp <= 0 ? 'The gap between buy and sell is smaller than the ' + (Engine.tax(1e6, id) === 1e5 ? '10% fee to make a bought bond tradeable again' : '2% tax') + '. Buying ' + nm + ' to resell loses money right now.' : fr ? 'Risky: ' + esc(fr.join(', ')) + '.' : p ? 'Selling right away instead: ' + FS(p.low - Engine.tax(p.low) - p.buy) + ' each.' : '' });
   // 2. make it from parts / split something into it, and 3. use it as a part
   const recRow = (x, kind, title) => {
     if (x.none) {
@@ -1072,7 +1072,7 @@ const pctl = (a, q) => { const s = a.map((x) => x.p).sort((x, y) => x - y); retu
 const shareOf = (a, f) => (a.length ? a.filter(f).length / a.length : 0);
 const lastWhen = (a, f) => { for (let i = a.length - 1; i >= 0; i--) if (f(a[i])) return a[i].t; return 0; };
 // lowest sell price that gets back what you paid after GE tax
-function beSell(paid) { let t = paid < 50 ? Math.ceil(paid) : Math.min(Math.ceil(paid / 0.98), Math.ceil(paid + 5e6)); while (t - Engine.tax(t) < paid) t++; return t; }
+function beSell(paid, id) { let t = paid < 50 ? Math.ceil(paid) : Math.min(Math.ceil(paid / 0.98), Math.ceil(paid + 5e6)); if (Engine.tax(1e6, id) === 1e5) t = Math.ceil(paid / 0.9); while (t - Engine.tax(t, id) < paid) t++; return t; }
 const chanceTxt = (ch, last) => 'It traded there in ' + Math.round(ch * 100) + '% of hours in the last 24 hours' + (last ? ', most recently ' + agoLong(Date.now() / 1000 - last) + ' ago' : '') + (last && Date.now() / 1000 - last > 6 * 3600 ? '. Not reached in the last 6 hours, so it needs the price to climb back.' : '. Usually fills within ~' + T(Math.min(1440, 60 / Math.max(ch, 1 / 24))) + '.');
 // Sell what you hold at a price it really reached: picks the best mix of profit and how often it got there.
 function holdSellPlan(items) {
@@ -1083,10 +1083,10 @@ function holdSellPlan(items) {
     let best = null;
     for (const q of [0.4, 0.55, 0.7, 0.85, 0.95]) {
       const T0 = pctl(H.hi, q); if (!T0) continue;
-      const pr = (T0 - Engine.tax(T0) - it.paid) * it.q, c = shareOf(H.hi, (x) => x.p >= T0);
+      const pr = (T0 - Engine.tax(T0, it.id) - it.paid) * it.q, c = shareOf(H.hi, (x) => x.p >= T0);
       if (pr > 0 && c >= 1 / 12 && (!best || pr * Math.sqrt(c) > best.pr * Math.sqrt(best.c))) best = { T: T0, pr, c, last: lastWhen(H.hi, (x) => x.p >= T0) };
     }
-    if (!best) return { none: true, be: beSell(it.paid), beCh: shareOf(H.hi, (x) => x.p >= beSell(it.paid)), beLast: lastWhen(H.hi, (x) => x.p >= beSell(it.paid)) };
+    if (!best) return { none: true, be: beSell(it.paid, it.id), beCh: shareOf(H.hi, (x) => x.p >= beSell(it.paid, it.id)), beLast: lastWhen(H.hi, (x) => x.p >= beSell(it.paid, it.id)) };
     total += best.pr; ch = Math.min(ch, best.c); last = Math.min(last, best.last);
     cmds.push('s ' + Engine.name(it.id) + ' x' + Math.max(1, Math.ceil(it.q - 1e-9)) + ' ' + Math.round(best.T));
     parts.push(Engine.name(it.id) + ' at ' + full(best.T) + (it.q > 1 ? ' each' : ''));
@@ -1189,7 +1189,7 @@ function vRescue(arg) {
   else h += '<section class="card opt best"><div class="row"><h2>Hold it: no profit price in the last 24 hours yet</h2><span class="tag">Best for now</span></div><p class="m soft" style="margin:0;line-height:1.45">Neither finishing nor selling made money at any price it traded at in the last 24 hours. ' +
     (pp.be ? 'To get your money back, list your part at <b class="num">' + full(pp.be.be) + '</b> (break-even after tax). ' + (pp.be.beCh > 0 ? 'It traded there in ' + Math.round(pp.be.beCh * 100) + '% of hours in the last 24 hours' + (pp.be.beLast ? ', last ' + agoLong(Date.now() / 1000 - pp.be.beLast) : '') + '.' : 'It has not been that high in the last 24 hours.') : '') +
     ' I will show a profit way here as soon as prices allow one.</p>' +
-    (pp.be ? '<button class="btn small" data-act="rdo" data-cmds="' + esc(JSON.stringify(r.held.filter((x) => !x.x.comp).map((x) => 's ' + Engine.name(x.x.id) + ' x' + Math.max(1, Math.ceil(x.q - 1e-9)) + ' ' + beSell(x.pu)))) + '">List at break-even</button>' : '') + '</section>';
+    (pp.be ? '<button class="btn small" data-act="rdo" data-cmds="' + esc(JSON.stringify(r.held.filter((x) => !x.x.comp).map((x) => 's ' + Engine.name(x.x.id) + ' x' + Math.max(1, Math.ceil(x.q - 1e-9)) + ' ' + beSell(x.pu, x.x.id)))) + '">List at break-even</button>' : '') + '</section>';
   const opts = rescueOptions(r);
   h += '<details class="card"><summary class="row"><h2>If you need the GP now</h2><span class="s mut">these lose money</span></summary>' + opts.filter((o) => o.total <= 0).map((o) => {
     const cmds = rescueCmds(c, r, o.k);
@@ -1213,12 +1213,12 @@ function vStuck(id) {
   const q = held ? held.q : off ? off.q : 1, fc = Engine.byKey('f' + id), hh = fc ? Engine.heat(fc) : { tag: '' };
   const opts = [];
   if (off && off.s === 'b') {
-    const prof = p.sell - Engine.tax(p.sell) - p.high;
+    const prof = p.sell - Engine.tax(p.sell, id) - p.high;
     opts.push({ t: 'Raise your buy offer to ' + F(p.high), v: prof * off.q, d: 'Fills in a few minutes. Profit if you then sell at ' + F(p.sell) + '.', cmds: ['cancel ' + off.i, 'b ' + nm + ' x' + off.q + ' ' + Math.round(p.high)] });
     opts.push({ t: 'Cancel the offer', v: 0, d: 'Nothing lost. Your GP is free for a better flip.', cmds: ['cancel ' + off.i] });
   } else {
     const paid = held ? held.paid : off ? off.p : p.buy;
-    const now = (p.low - Engine.tax(p.low) - paid) * q, slow = (p.sell - Engine.tax(p.sell) - paid) * q;
+    const now = (p.low - Engine.tax(p.low, id) - paid) * q, slow = (p.sell - Engine.tax(p.sell, id) - paid) * q;
     const relist = off && off.s === 's' ? ['cancel ' + off.i] : [];
     opts.push({ t: 'Sell now at ' + F(p.low), v: now, d: 'Sold in minutes to the current best buyer.', cmds: relist.concat(['s ' + nm + ' x' + q + ' ' + Math.round(p.low)]) });
     opts.push({ t: 'List at ' + F(p.sell), v: slow, d: 'The normal sell price. About ' + T(Engine.sideMin(0.25 * p.hv / q)) + ' to sell.', cmds: relist.concat(['s ' + nm + ' x' + q + ' ' + Math.round(p.sell)]) });
@@ -1591,7 +1591,7 @@ function posMain(id, pos, link) {
   let h = (link ? '<a class="ptop" href="#/item/i' + id + '">' : '<div class="ptop">') + '<div style="min-width:0">' + (link ? nm : '<h2 style="margin:0">Your position</h2>') +
     '<div class="xs mut">' + (pos.held ? 'You hold ' + full(Math.round(pos.held * 100) / 100) + ' · paid ' + full(avg) + ' each · ' + F(pos.cost) + ' in total' : 'Offer waiting, nothing held yet') + '</div></div>' +
     (pos.held ? '<div style="text-align:right;flex:none"><div class="pf ' + (pos.unreal >= 0 ? 'g' : 'r') + '">' + FS(pos.unreal) + '</div><div class="xs mut">' + pct(pos.unreal / (pos.cost || 1)) + ' if sold now</div></div>' : '') + (link ? '</a>' : '</div>');
-  if (pos.held && p) h += '<div class="pnow xs soft"><span>Sell at <b class="num">' + full(ps) + '</b></span><span>Worth ' + F(pos.held * (ps - Engine.tax(ps))) + ' after tax</span></div>';
+  if (pos.held && p) h += '<div class="pnow xs soft"><span>Sell at <b class="num">' + full(ps) + '</b></span><span>Worth ' + F(pos.held * (ps - Engine.tax(ps, id))) + ' after tax</span></div>';
   else if (pos.held) h += '<div class="xs" style="color:var(--red)">No live price right now. Values use what you paid.</div>';
   h += pos.offers.map(offerBlock).join('');
   if (UI.editHold === id && pos.held) h += holdForm(id, pos);
@@ -1603,7 +1603,7 @@ function liveCard(id, ids) {
   let h = '<section class="card livecard" aria-label="Live price and your position"><div class="row"><h2>Live price</h2><span class="xs mut">' + (p ? 'updated ' + ago(p.fresh) : 'no live trades') + '</span></div>';
   if (p) {
     // v26: the prices YOU put in the GE: buy offer at the buy price, sell offer at the sell price
-    const m = p.sell - Engine.tax(p.sell) - p.buy;
+    const m = p.sell - Engine.tax(p.sell, id) - p.buy;
     h += '<div class="grid2"><div class="cell"><div class="k">Buy at</div><div class="v">' + full(p.buy) + '</div><div class="xs mut">put your buy offer here</div></div><div class="cell"><div class="k">Sell at</div><div class="v">' + full(p.sell) + '</div><div class="xs mut">' + ((p.rawSell || 0) > p.sell * 1.002 ? 'fills most often here; you can try up to ' + full(p.rawSell) : 'put your sell offer here') + '</div></div></div>' +
       '<div class="pnow xs soft"><span>Profit each after tax <b class="num ' + (m > 0 ? 'g' : 'r') + '">' + FS(m) + '</b></span><span>' + F(p.vol) + ' trades an hour</span></div>' +
       '<div class="xs mut">In a hurry: it buys right away at ' + full(p.high) + ' and sells right away at ' + full(p.low) + '.</div>';

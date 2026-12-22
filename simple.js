@@ -339,7 +339,7 @@ function vItemSimple(key) {
     const ab = c ? null : aheadBuy(id), as = aheadSell(id, tiers), buy = c ? c.cost : paidEach || (ab ? ab.p : p.buy), sell = as ? as.p : rec ? rec.p : c ? c.sell : p.sell;   // v43: the stay-ahead prices
     h += '<div class="grid3 sstats"><div><div class="xs mut">Buy at</div><div class="num">' + full(buy) + '</div></div><div><div class="xs mut">Sell at</div><div class="num">' + full(sell) + '</div></div><div><div class="xs mut">Time</div><div class="num">' + (c ? '~' + T(c.t1) : F(p.vol) + '/h') + '</div></div></div>';
     if (c) h += partsCard(c);
-    h += tiersCard(tiers, c ? 'Profit counts every part at its buy-offer price, after GE tax.' : paidEach ? 'Profit counts what you paid (' + full(Math.round(paidEach)) + ' each), after GE tax.' : 'Profit if you buy at ' + full(p.buy) + ', after GE tax.');
+    h += tiersCard(tiers, c ? 'Profit counts every part at its buy-offer price, after GE tax.' : paidEach ? 'Profit counts what you paid (' + full(Math.round(paidEach)) + ' each), after GE tax.' : 'Profit if you buy at ' + full(p.buy) + (+id === 13190 ? ', after the 10% fee to make the bond tradeable again (bonds pay no GE tax).' : ', after GE tax.'));
     // when to sell, from where the price sits today
     const z = pos24(id, p.high || p.sell);
     const zt = !z ? '' : z.pos >= 0.7 ? '<span class="g">Good time to sell:</span> the price is near the top of today\'s range.' : z.pos < 0.4 ? '<span class="r">Low right now:</span> the price is near the bottom of today\'s range. If you hold it, wait to sell.' : 'The price is in the middle of today\'s range.';
@@ -749,7 +749,7 @@ function aheadCard(id, c, tiers, paidEach) {
     buyTot = paidEach || b.p;
     buyLine = '<div class="line s"><span>Buy at<br><span class="xs mut">' + (paidEach ? 'you already paid ' + full(Math.round(paidEach)) + ' each' : b.why) + '</span></span><b class="num">' + full(b.p) + '</b></div>';
   }
-  const prof = (sell.p - Engine.tax(sell.p)) * outQ - buyTot, plain = c ? c.profit : (p.sell - Engine.tax(p.sell)) - (paidEach || p.buy), diff = prof - plain;
+  const prof = (sell.p - Engine.tax(sell.p, id)) * outQ - buyTot, plain = c ? c.profit : (p.sell - Engine.tax(p.sell, id)) - (paidEach || p.buy), diff = prof - plain;
   return '<section class="card sahead"><div class="row"><h2>Stay ahead</h2><span class="tag safe">Fills first</span></div>' + buyLine +
     '<div class="line s"><span>Sell at<br><span class="xs mut">' + sell.why + '</span></span><b class="num">' + full(sell.p) + '</b></div>' +
     '<div class="line s" style="border-top:1px solid var(--line);padding-top:6px"><b>Profit' + (outQ > 1 ? ' (x' + full(outQ) + ')' : ' each') + '</b><b class="num ' + (prof >= 0 ? 'g' : 'r') + '">' + FS(prof) + '</b></div>' +

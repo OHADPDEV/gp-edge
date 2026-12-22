@@ -58,7 +58,9 @@ const Engine = (() => {
     }
     return noTaxIds.has(+id);
   };
-  const tax = (p, id) => (p < 50 || taxFree(id) ? 0 : Math.min(Math.floor(p * 0.02), 5e6));
+  // Old school bond: no GE tax, but a bond bought on the GE arrives untradeable and costs 10% of the bond price to make tradeable again before you can resell it (OSRS Wiki)
+  const BOND = 13190;
+  const tax = (p, id) => (+id === BOND ? Math.ceil(p * 0.1) : p < 50 || taxFree(id) ? 0 : Math.min(Math.floor(p * 0.02), 5e6));
   const isRune = (id) => (id >= 554 && id <= 566) || id === 2357 || id === 1759;   // runes, plus gold bar and ball of wool: cheap extras, not parts to track
 
   // One item's prices. buy/sell are the realistic prices: no cheaper buy than the hour's average
