@@ -753,7 +753,7 @@ function aheadCard(id, c, tiers, paidEach) {
   return '<section class="card sahead"><div class="row"><h2>Stay ahead</h2><span class="tag safe">Fills first</span></div>' + buyLine +
     '<div class="line s"><span>Sell at<br><span class="xs mut">' + sell.why + '</span></span><b class="num">' + full(sell.p) + '</b></div>' +
     '<div class="line s" style="border-top:1px solid var(--line);padding-top:6px"><b>Profit' + (outQ > 1 ? ' (x' + full(outQ) + ')' : ' each') + '</b><b class="num ' + (prof >= 0 ? 'g' : 'r') + '">' + FS(prof) + '</b></div>' +
-    '<p class="xs mut" style="margin:0">' + (Math.abs(diff) < 1 ? 'Same profit as the plain prices, but your offers sit at the front of the line.' : diff < 0 ? 'Gives up ' + FS(-diff).replace('+', '') + ' against the plain prices so your offers fill before other flippers\'.' : 'Makes ' + FS(diff) + ' more than the plain prices, because the price is heading up.') +
+    '<p class="xs mut" style="margin:0">' + (Math.abs(diff) < 1 ? 'Same profit as the plain prices, but your offers sit at the front of the line.' : diff < 0 ? 'Gives up ' + FS(-diff).replace('+', '') + ' against the plain prices so your offers fill before other flippers\'.' : 'Makes ' + FS(diff) + ' more than the plain prices, ' + (/climbing/.test(sell.why) ? 'because the price is heading up.' : 'because you list just under other sellers instead of at the instant-sell price.')) +
     (prof < 0 ? ' <b class="r">Not worth it right now: the gap is too small after tax.</b>' : '') + '</p></section>';
 }
 // item page: put the card right after the sell-price card, and use the stay-ahead prices in What to buy
