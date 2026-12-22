@@ -85,7 +85,15 @@ const short = (n) => { if (!n) return '0'; if (n >= 1e9 && n % 1e7 === 0) return
 const TIMES = [[15, '15m'], [30, '30m'], [60, '1h'], [120, '2h'], [240, '4h'], [1440, 'Any']];
 const timeWords = (m) => ({ 15: '15 minutes', 30: '30 minutes', 60: '1 hour', 120: '2 hours', 240: '4 hours' }[m] || 'one 4-hour buy limit');
 let toastT = 0;
-function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3500); }
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 5000); t.onclick = () => { clearTimeout(toastT); t.classList.remove('show'); }; }
+// in-app notices drop from the top and leave by themselves after 5 seconds, unless you touch them
+function autoHide(el, key, onGone) {
+  if (el.dataset.nk === String(key)) return;
+  el.dataset.nk = key; el.classList.remove('held', 'out'); clearTimeout(el._t);
+  const hold = () => { clearTimeout(el._t); el.classList.add('held'); };
+  el.onpointerdown = hold; el.onmouseenter = hold; el.onfocusin = hold;
+  el._t = setTimeout(() => { el.classList.add('out'); setTimeout(() => { if (!el.classList.contains('held')) { el.remove(); onGone(); } else el.classList.remove('out'); }, 320); }, 5000);
+}
 
 // ---------- money: your GP stack ----------
 function money() {
@@ -536,9 +544,10 @@ function missCard(m, inSheet) {
 function drawMiss() {
   let el = $('#misssheet');
   const m = missList().find((x) => !(S.missSeen || []).includes(x.c) || UI.missEdit === x.c && UI.missSheet);
-  if (!m || UI.route === 'settings') { if (el) el.remove(); UI.missSheet = false; return; }
+  if (!m || UI.route === 'settings') { if (el) { clearTimeout(el._t); el.remove(); } UI.missSheet = false; return; }
   if (!el) { el = document.createElement('div'); el.id = 'misssheet'; document.getElementById('app').appendChild(el); }
-  UI.missSheet = true; el.innerHTML = missCard(m, true);
+  UI.missSheet = true; el.innerHTML = missCard(m, true) + '<div class="ntbar"><span></span></div>';
+  autoHide(el, 'm' + m.c, () => { UI.missSheet = false; missDone(m.c); drawChance(); });
 }
 function missDone(c) { S.missSeen = (S.missSeen || []).concat([+c]).slice(-60); if (UI.missEdit === +c) UI.missEdit = null; save(); }
 
@@ -560,11 +569,12 @@ function drawChance() {
   let el = $('#chance');
   const ok = ['now', 'combine', 'flips', 'skilling', 'trades', 'favs'].includes(UI.route) && !UI.missSheet && !(S.pending || []).length;
   const x = ok ? (UI.chance && !(S.chanceSeen || {})[UI.chance.c.key] ? UI.chance : bigChance()) : null;
-  if (!x) { if (el) el.remove(); UI.chance = null; return; }
+  if (!x) { if (el) { clearTimeout(el._t); el.remove(); } UI.chance = null; return; }
   if (!UI.chance || UI.chance.c.key !== x.c.key) { UI.chance = x; if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) { /* not supported */ } }
   if (!el) { el = document.createElement('div'); el.id = 'chance'; document.getElementById('app').appendChild(el); }
   el.innerHTML = '<div class="chancein" data-swr="chanceGo" data-swl="chanceNo" data-k="' + x.c.key + '"><div class="cz">' + ICON.star + '</div><div style="min-width:0;flex:1"><div class="xs" style="font-weight:700;letter-spacing:.5px;color:#1a1408">BIG CHANCE</div><div class="m" style="font-weight:700;color:#1a1408;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(finalName(x.c)) + ' ' + FS(x.p.total) + '</div>' +
-    '<div class="xs" style="color:#3a2c10">Profits even if sold instantly · ~' + T(x.c.t1) + ' · for ' + F(Math.max(1, x.p.amt)) + '</div></div><div class="cbtns"><button class="btn small dark" data-act="chanceGo" data-k="' + x.c.key + '">Look</button><button class="linkbtn" style="color:#3a2c10" data-act="chanceNo" data-k="' + x.c.key + '">Not now</button></div></div>';
+    '<div class="xs" style="color:#3a2c10">Profits even if sold instantly · ~' + T(x.c.t1) + ' · for ' + F(Math.max(1, x.p.amt)) + '</div></div><div class="cbtns"><button class="btn small dark" data-act="chanceGo" data-k="' + x.c.key + '">Look</button><button class="linkbtn" style="color:#3a2c10" data-act="chanceNo" data-k="' + x.c.key + '">Not now</button></div><div class="ntbar"><span></span></div></div>';
+  autoHide(el, x.c.key, () => { S.chanceSeen = Object.assign(S.chanceSeen || {}, { [x.c.key]: Date.now() }); save(); UI.chance = null; });
 }
 
 // ---------- swipe on phone: right = act, left = ignore ----------
