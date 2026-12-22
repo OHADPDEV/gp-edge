@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v27';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v28';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -969,6 +969,11 @@ function playCard(c, p) {
 
 // ---------- stuck: you hold part of a set, or an item will not move ----------
 function holdMap() { const st = Sync.cached(), m = {}; for (const x of (st && st.hold) || []) m[x.k] = { q: x.q, paid: x.c }; return m; }
+function haveQty(x, hold) {   // in units of x.id: for a component, plates you hold / plates one x.id gives
+  if (!x.comp) return (hold[x.id] || {}).q || 0;
+  const src = Engine.COMP[x.comp].src, per = (src.find((s) => s[0] === x.id) || [0, 1])[1];
+  return src.reduce((a, s) => a + ((hold[s[0]] || {}).q || 0) * s[1], 0) / per;
+}
 function hasComp(x, hold) { return x.comp && Engine.COMP[x.comp].src.some((s) => hold[s[0]]); }
 function haveFor(c, hold) {
   const have = {};
@@ -987,7 +992,7 @@ function openCombos() {
     if (c.cat !== 'combine' || c.type === 'disassembly') continue;
     const real = c.ins.filter((x) => !x.rune && !x.comp && hold[x.id]);
     if (!real.length) continue;
-    const missing = c.ins.filter((x) => !x.rune && !hold[x.id] && !hasComp(x, hold));
+    const missing = c.ins.filter((x) => !x.rune && haveQty(x, hold) < x.qty - 1e-9);   // v28: counts amounts (1 helmet is not 3 plates)
     const have = haveFor(c, hold), r = Engine.rescue(c, have);
     const key = real.map((x) => x.id).sort().join(',');
     const score = missing.length ? r.finishNow.total : 1e15;
@@ -999,19 +1004,44 @@ function openCombos() {
   vals.filter((x) => !x.missing.length).forEach((x) => x.real.forEach((y) => readyIds.add(y.id)));
   return vals.filter((x) => !x.missing.length || !x.real.some((y) => readyIds.has(y.id))).sort((a, b) => a.missing.length - b.missing.length);
 }
-function combosCard(short) {
-  const list = openCombos(); if (!list.length) return '';
-  return list.slice(0, short ? 2 : 6).map((x) => {
-    if (!x.missing.length) {
-      const pieces = x.c.ins.filter((y) => !y.rune).reduce((s, y) => s + (y.p.sell - Engine.tax(y.p.sell)) * y.qty, 0), whole = x.c.sell - x.c.tax, gain = whole - pieces;
-      return '<a class="card info" href="#/item/' + x.c.key + '"><div class="m" style="font-weight:600">Ready to combine: ' + esc(x.c.name) + '</div><div class="s soft">' +
-        (gain > 0 ? 'You have every part. Combined it sells for ' + F(gain) + ' more than the parts one by one.' : 'You have every part, but the parts sell for ' + F(-gain) + ' more on their own. Sell them separately.') + '</div></a>';
-    }
-    const pp = profitPlans(x.c, x.r, x.have).plans[0], b = pp || { t: 'Hold for a better price', total: 0 }, many = x.n > 1 && x.real.length === 1;
-    return '<a class="card warn" href="' + (many ? '#/stuck/' + x.real[0].id : '#/rescue/' + x.c.key + '/' + x.real[0].id) + '"><div class="m" style="font-weight:600">' + ICON.warn + ' ' + (many ? 'You have ' + esc(Engine.name(x.real[0].id)) + ' without its partner' : 'You have part of ' + esc(x.c.name)) + '</div>' +
-      '<div class="s soft">' + (many ? 'Best combo for it now: ' + esc(x.c.name) + ' (missing ' : 'Have: ' + esc(x.real.map((y) => Engine.name(y.id)).join(', ')) + '. Missing: ') + esc(x.missing.map((y) => y.label).join(', ')) + (many ? ')' : '') + '.</div>' +
-      '<div class="s">' + (pp ? 'Best way to profit: <b>' + esc(b.t) + '</b> <span class="num g">' + FS(b.total) + '</span>' : '<b>No profit price in the last 24 hours yet.</b> Hold it') + ' · tap for options</div></a>';
+// v28: one card per combo you are making. Part bought -> what is still missing (your offer or the buy-at price).
+// Every part held -> combine and sell now at the sell-at price, with the profit and a 24-hour price graph.
+// When the combined item sells, the PC watcher uses the parts up, so the card closes by itself.
+let COMBO_MEMO = { at: 0, list: [] };
+function combosNow() { if (Date.now() - COMBO_MEMO.at > 1500) COMBO_MEMO = { at: Date.now(), list: openCombos() }; return COMBO_MEMO.list; }
+function comboOf(id) { return combosNow().find((x) => x.real.some((y) => y.id === id) || x.missing.some((y) => y.id === id && (Sync.cached()?.open || []).some((o) => o.it === id && o.s === 'b'))); }
+function miniSellChart(id, sellAt) {
+  const hs = hist7(id); if (!hs) return '<p class="xs mut" style="margin:0">Loading the last 24 hours of prices…</p>';
+  const pts = hs.hi; if (pts.length < 2) return '';
+  const vals = pts.map((x) => x.p).concat([sellAt]), mn = Math.min(...vals), mx = Math.max(...vals), span = mx - mn || 1, w = 318, h = 74;
+  const Y = (v) => (h - 8 - (v - mn) / span * (h - 16)).toFixed(1), t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
+  const xy = pts.map((x) => ((x.t - t0) / ((t1 - t0) || 1) * w).toFixed(1) + ',' + Y(x.p)).join(' ');
+  return '<svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" height="' + h + '" role="img" aria-label="Sell price over the last 24 hours">' +
+    '<polygon points="' + xy + ' ' + w + ',' + h + ' 0,' + h + '" fill="var(--gold)" fill-opacity=".12"/>' +
+    '<polyline points="' + xy + '" fill="none" stroke="var(--gold)" stroke-width="2.2" stroke-linejoin="round"/>' +
+    '<line x1="0" x2="' + w + '" y1="' + Y(sellAt) + '" y2="' + Y(sellAt) + '" stroke="var(--green)" stroke-width="1.5" stroke-dasharray="5 4"/></svg>' +
+    '<div class="xs soft" style="display:flex;justify-content:space-between"><span>Sell price, last 24 hours</span><span style="color:var(--green)">- - sell at ' + full(sellAt) + '</span></div>';
+}
+function comboTradeCard(x) {
+  const c = x.c, t = myTrade(c) || { bought: [], left: [], sell: c.sell, total: c.sell - c.tax - c.cost }, open = Sync.cached()?.open || [];
+  const parts = c.ins.filter((y) => !y.rune), ready = !x.missing.length, nHave = parts.length - x.missing.length, outId = c.outs[0].id;
+  const rows = parts.map((y) => {
+    const b = t.bought.find((z) => z.n === Engine.name(y.id)), off = open.find((o) => o.it === y.id && o.s === 'b'), miss = x.missing.includes(y);
+    if (!miss) return '<div class="line s"><span><span class="g">&#10003;</span> ' + esc(y.label) + '</span><span class="num">' + (b ? 'paid ' + full(b.at) : 'have it') + '</span></div>';
+    const hq = haveQty(y, holdMap());
+    return '<div class="line s"><span><span class="r">&#9675;</span> ' + esc(y.label) + (y.qty > 1 && !/ x[0-9]/.test(y.label) ? ' x' + full(y.qty) : '') + (hq > 0 ? ' <span class="xs mut">have ' + (y.comp ? 'some' : full(Math.round(hq * 100) / 100)) + '</span>' : '') + '</span><span class="num">' + (off ? 'your offer ' + full(off.p) + ' <span class="xs mut">' + full(off.g || 0) + ' of ' + full(off.q) + ' bought</span>' : 'buy at ' + full(y.p.buy)) + '</span></div>';
   }).join('');
+  const head = ready ? '<span class="tag ok">Ready: combine and sell</span>' : '<span class="tag">' + (nHave ? 'Part ' + nHave + ' of ' + parts.length : 'Buying parts') + '</span>';
+  const big = ready
+    ? '<div class="combo-go"><div class="m">Combine it now and sell ' + esc(c.outs[0].label) + ' at <b class="num">' + full(t.sell) + '</b></div><div class="s">Profit after tax <b class="num ' + (t.total >= 0 ? 'g' : 'r') + '">' + FS(t.total) + '</b>' + (t.total < 0 ? ' · <a href="#/rescue/' + c.key + '/' + x.real[0].id + '">see the best way to profit</a>' : '') + '</div></div>'
+    : '<div class="s">Then sell ' + esc(c.outs[0].label) + ' at <b class="num">' + full(t.sell) + '</b> · estimated profit <b class="num ' + (t.total >= 0 ? 'g' : 'r') + '">' + FS(t.total) + '</b>' + (t.total < 0 ? ' · <a href="#/rescue/' + c.key + '/' + x.real[0].id + '">ways to profit</a>' : '') + '</div>';
+  return '<section class="card combo ' + (ready ? 'ready' : '') + '" aria-label="Combo ' + esc(c.name) + '"><div class="row"><a class="nm" href="#/item/' + c.key + '" style="font-weight:600">' + esc(c.name) + ' <span class="mut">›</span></a>' + head + '</div>' +
+    rows + big + (ready ? miniSellChart(outId, t.sell) : '') +
+    '<p class="xs mut" style="margin:0">' + (ready ? 'When it sells, the trade closes by itself and the profit goes into your total.' : 'Uses what you really paid and your open offers. Updates with live prices.') + '</p></section>';
+}
+function combosCard(short) {
+  const list = combosNow(); if (!list.length) return '';
+  return '<section class="tsec" aria-label="Your combos"><h2 style="margin:0 0 6px">Your combos (' + list.length + ')</h2>' + list.slice(0, short ? 2 : 8).map(comboTradeCard).join('') + '</section>';
 }
 // ---------- v25 profit plans: ways out of a stuck trade that make money, from the last 24 hours of real trades ----------
 // Hourly prices (wiki 1h timeseries, shared with the item graph). Loads once, then the screen redraws.
@@ -1538,7 +1568,7 @@ function offerBlock(o) {
 }
 function posMain(id, pos, link) {
   const p = Engine.price(id), avg = pos.held ? pos.cost / pos.held : 0, ps = p ? p.sell : 0;
-  const nm = '<div class="nm">' + esc(Engine.name(id)) + (link ? ' <span class="mut">›</span>' : '') + '</div>';
+  const cb = comboOf(id), nm = '<div class="nm">' + esc(Engine.name(id)) + (link ? ' <span class="mut">›</span>' : '') + (cb ? ' <span class="tag">part of ' + esc(cb.c.name) + '</span>' : '') + '</div>';
   let h = (link ? '<a class="ptop" href="#/item/i' + id + '">' : '<div class="ptop">') + '<div style="min-width:0">' + (link ? nm : '<h2 style="margin:0">Your position</h2>') +
     '<div class="xs mut">' + (pos.held ? 'You hold ' + full(Math.round(pos.held * 100) / 100) + ' · paid ' + full(avg) + ' each · ' + F(pos.cost) + ' in total' : 'Offer waiting, nothing held yet') + '</div></div>' +
     (pos.held ? '<div style="text-align:right;flex:none"><div class="pf ' + (pos.unreal >= 0 ? 'g' : 'r') + '">' + FS(pos.unreal) + '</div><div class="xs mut">' + pct(pos.unreal / (pos.cost || 1)) + ' if sold now</div></div>' : '') + (link ? '</a>' : '</div>');
@@ -1587,9 +1617,9 @@ function vTrades() {
     '<div class="card"><div class="xs mut">Open positions</div><div class="num">' + gl(unreal) + '</div><div class="xs mut">' + F(held) + ' in items</div></div>' +
     '<div class="card"><div class="xs mut">Since reset</div><div class="num">' + gl(real + unreal) + '</div><div class="xs mut">sold ' + FS(real) + '</div></div></div>';
   const ms = missList(); if (ms.length) h += '<section class="needs" aria-label="Needs details"><h2>Needs details (' + ms.length + ')</h2>' + ms.map((m) => missCard(m, false)).join('') + '</section>';
+  h += combosCard(false);
   h += '<section class="tsec" aria-label="Your positions"><div class="row"><h2 style="margin:0">Your positions (' + ids.length + ')</h2><span class="xs mut">tap a name for live prices</span></div>' +
     (ids.length ? ids.map((x) => posTile(x.id)).join('') : '<div class="empty">Nothing bought, held or waiting. Tap + Add trade, or trade in RuneLite and it shows up here.</div>') + '</section>';
-  h += combosCard(false);
   // history: every buy and sale, newest first, grouped by day
   const f = UI.txf || 'all', rows = tx.filter((x) => f === 'all' || x.s === f), n = UI.txn || 25;
   h += '<section class="card" aria-label="History"><div class="row"><h2 style="margin:0">History</h2><span class="xs mut">since ' + sinceTxt() + '</span></div>' +

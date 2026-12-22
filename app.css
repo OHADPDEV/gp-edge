@@ -381,3 +381,9 @@ a.item{-webkit-user-drag:none}
 /* v26: your trade estimate */
 .mytl{padding:7px 10px;border-radius:10px;background:#E2B04A14;border:1px solid #E2B04A55;color:var(--tx)}
 .card.mytrade{border-color:var(--gold)}
+/* v28: combo trades */
+.card.combo{display:grid;gap:7px;border-color:#3B6EA8}
+.card.combo.ready{border-color:var(--gold);box-shadow:0 0 0 1px #E2B04A44,0 6px 22px #E2B04A1A}
+.card.combo .nm{color:var(--tx);text-decoration:none}
+.tag.ok{background:var(--gold);color:var(--bg);font-weight:700}
+.combo-go{padding:9px 11px;border-radius:10px;background:#E2B04A16;border:1px solid #E2B04A66;display:grid;gap:3px}
