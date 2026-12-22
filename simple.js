@@ -1206,7 +1206,7 @@ function useCard(id) {
   let h = '<section class="card suse"><div class="row"><h2>Flip or combine?</h2><span class="xs mut">' + (u.paid ? 'you paid ' + F(u.paid) + ' each' : 'at the buy price ' + F(u.each)) + '</span></div>';
   if (flip != null) h += row('Flip it', 'sell at ' + full(s1) + ', after tax', flip, flipBetter);
   u.list.slice(0, 3).forEach((x, i) => {
-    const qty = x.part.qty !== 1 ? F(x.part.qty) + ' x ' : '';
+    const qty = x.part.comp && typeof CUNIT !== 'undefined' && CUNIT[x.part.comp] ? x.part.compQty + ' ' + CUNIT[x.part.comp][x.part.compQty === 1 ? 0 : 1] + ' from ' : x.part.qty !== 1 ? F(x.part.qty) + ' x ' : '';
     h += '<a class="suse-a" href="#/item/' + x.c.key + '">' + row('Make ' + esc(shortName(x.c)), 'uses ' + qty + esc(Engine.name(id)) + (x.need.length ? ' + buy ' + x.need.map((n) => esc(n.label) + ' at ' + F(n.unit)).join(', ') : '') + ' · sell at ' + F(x.sell), x.profit, i === 0 && !flipBetter) + '</a>';
   });
   h += '<p class="xs mut" style="margin:0">' + (flipBetter ? 'Flipping pays more right now.' : 'Combining pays ' + F(best.profit - (flip || 0) * best.part.qty) + ' more than flipping ' + (best.part.qty !== 1 ? F(best.part.qty) + ' of them' : 'it') + ', at live prices for the other parts.') + '</p></section>';
@@ -1379,3 +1379,113 @@ vDiscover = function () {
 ACT.dsec = (el) => { const cat = S.dcat || 'combine'; UI.dsec = UI.dsec || {}; const v = el.dataset.v; UI.dsec[cat] = UI.dsec[cat] === v ? '' : v; S.showN = 25; render(); };
 const _dcat49 = ACT.dcat;
 ACT.dcat = (el) => { UI.dsec = {}; return _dcat49(el); };   // a new tab opens on its full list
+
+// ======================= v50: Masori / Torva and every combo: the numbers, where to get plates and components =======================
+const CUNIT = { A: ['plate', 'plates', /armadylean plate/i], B: ['component', 'components', /bandosian component/i], C: ['shard', 'shards', /crystal shard/i] };
+const buyAt = (id) => { const a = aheadBuy(id), p = Engine.price(id); return a ? a.p : p ? p.buy : 0; };
+// every source item for a component, cheapest per piece first
+function compSources(key) {
+  return (Engine.COMP[key] ? Engine.COMP[key].src : []).map(([id, n]) => { const b = buyAt(id); return b ? { id, n, buy: b, per: b / n, now: ((Engine.price(id) || {}).high || b) / n } : null; }).filter(Boolean).sort((a, b) => a.per - b.per);
+}
+function looseHeld(key) { const st = Sync.cached(); return ((st && st.hold) || []).filter((h) => CUNIT[key] && CUNIT[key][2].test(h.n || '')).reduce((a, h) => a + h.q, 0); }
+// what this combo costs with your buy offers, what it sells for, and the worst case (buy and sell everything at once)
+function comboNums(c) {
+  let cost = (c.runeCost || 0) + (c.fee || 0), worstCost = cost;
+  for (const x of c.ins) { if (x.rune) continue; cost += buyAt(x.id) * x.qty; worstCost += ((x.p && x.p.high) || x.unit) * x.qty; }
+  let sell = 0, tx = 0, worstNet = 0;
+  const one = c.outs.length === 1, o0 = c.outs[0];
+  for (const o of c.outs) {
+    const tiers = one ? sellTiers(o.id, cost, o.qty) : null, a = aheadSell(o.id, tiers), v = a ? a.p : o.unit, low = (o.p && o.p.low) || v;
+    sell += v * o.qty; tx += Engine.tax(v, o.id) * o.qty; worstNet += (low - Engine.tax(low, o.id)) * o.qty;
+  }
+  const profit = sell - tx - cost;
+  return { cost, sell, tx, net: sell - tx, profit, margin: cost ? profit / cost : 0, worst: worstNet - worstCost, lim: c.limit || 0, o0 };
+}
+function numsCard(c) {
+  const n = comboNums(c), cell = (k, v, cls) => '<div><div class="xs mut">' + k + '</div><div class="num ' + (cls || '') + '">' + v + '</div></div>';
+  return '<section class="card snums"><div class="row"><h2>The numbers</h2><span class="xs mut">per ' + esc(Engine.name(n.o0.id)) + '</span></div><div class="grid3 sstats">' +
+    cell('You pay', F(n.cost)) + cell('You get (after tax)', F(n.net)) + cell('Profit', FS(n.profit), n.profit >= 0 ? 'g' : 'r') +
+    cell('Margin', (n.margin * 100).toFixed(1) + '%', n.margin >= 0.01 ? 'g' : n.margin > 0 ? '' : 'r') + cell('If you rush it', FS(n.worst), n.worst >= 0 ? 'g' : 'r') + cell('Full limit (' + F(n.lim) + ')', n.lim ? FS(n.profit * n.lim) : '–', n.profit >= 0 ? 'g' : 'r') +
+    '</div><p class="xs mut" style="margin:0">You pay = your buy offers one tick above other buyers. You get = one tick under other sellers, minus the 2% tax (' + F(n.tx) + '). If you rush it = buy everything right away and sell right away. Takes about ' + T(c.t1) + '.</p></section>';
+}
+// where to get the plates / components: every armour piece, how many it gives, the price per piece, the cheapest marked
+function compCard(c) {
+  const parts = c.ins.filter((x) => x.comp && CUNIT[x.comp]); if (!parts.length) return '';
+  return parts.map((x) => {
+    const key = x.comp, [one, many] = CUNIT[key], src = compSources(key); if (!src.length) return '';
+    const have = Math.floor(looseHeld(key)), need = Math.max(0, x.compQty - have), best = src[0];
+    const rows = src.map((s, i) => '<div class="scomp-r' + (i === 0 ? ' on' : '') + '"><div><div class="sr-t">' + (i === 0 ? '<span class="gold">&#9733;</span> ' : '') + esc(Engine.name(s.id)) + '</div><div class="xs mut">gives ' + s.n + ' ' + (s.n === 1 ? one : many) + ' · ' + full(s.buy) + '</div></div><div class="num">' + F(s.per) + '<div class="xs mut">per ' + one + '</div></div></div>').join('');
+    // for exactly what this recipe needs: the cheapest buy with the fewest left over
+    const opts = src.map((s) => { const u = Math.ceil(need / s.n); return { s, u, cost: u * s.buy, left: u * s.n - need }; }).sort((a, b) => (a.cost - a.left * best.per) - (b.cost - b.left * best.per));
+    const exact = src.map((s) => { const u = Math.ceil(need / s.n); return { s, u, cost: u * s.buy, left: u * s.n - need }; }).sort((a, b) => a.cost - b.cost)[0];
+    const pick = opts[0], say = (o) => 'buy ' + (o.u > 1 ? o.u + ' x ' : '') + esc(Engine.name(o.s.id)) + ' (' + F(o.cost) + ')' + (o.left ? ', ' + o.left + ' ' + (o.left === 1 ? one : many) + ' left over for the next one' : ', nothing left over');
+    let tip = need === 0 ? 'You already hold ' + have + ' ' + many + ': enough, nothing to buy.' : 'This needs ' + x.compQty + ' ' + (x.compQty === 1 ? one : many) + (have ? ' (you hold ' + have + ', so ' + need + ' more)' : '') + ': ' + say(pick) + '.';
+    if (need && exact && exact.s.id !== pick.s.id && exact.cost < pick.cost) tip += ' Paying the least today: ' + say(exact) + '.';
+    return '<section class="card scomp"><div class="row"><h2>Where to get the ' + many + '</h2><span class="xs mut">&#9733; cheapest per ' + one + '</span></div>' + rows + '<p class="s" style="margin:6px 0 0">' + tip + '</p></section>';
+  }).join('');
+}
+// "What to buy": a component line shows the piece you buy and the price per plate, not the armour price as "each"
+partsCard = function (c) {
+  const parts = c.ins.filter((x) => !x.rune); if (parts.length < 2 && !c.fee) return '';
+  let tot = (c.runeCost || 0) + (c.fee || 0);
+  const rows = parts.map((x) => {
+    const each = buyAt(x.id), cost = each * x.qty, now = ((x.p && x.p.high) || each) * x.qty; tot += cost;
+    if (x.comp && CUNIT[x.comp]) { const n = Math.round(x.compQty / x.qty), [one, many] = CUNIT[x.comp];
+      return '<div class="line s"><span>' + esc(Engine.COMP[x.comp].label) + ' x' + x.compQty + '<br><span class="xs mut">from ' + esc(Engine.name(x.id)) + ' (gives ' + n + '): ' + full(Math.round(each / n)) + ' per ' + one + '</span></span><span class="num"><b>' + full(Math.round(cost)) + '</b><br><span class="xs mut">right away ' + full(Math.round(now)) + '</span></span></div>'; }
+    return '<div class="line s"><span>' + esc(Engine.name(x.id)) + (x.qty !== 1 ? ' x' + full(x.qty) : '') + '<br><span class="xs mut">' + full(each) + ' each</span></span><span class="num"><b>' + full(Math.round(cost)) + '</b><br><span class="xs mut">right away ' + full(Math.round(now)) + '</span></span></div>';
+  }).join('');
+  return '<section class="card"><h2>What to buy</h2>' + rows + (c.runeCost || c.fee ? '<div class="line s"><span>Runes / fee</span><span class="num">' + full(Math.round((c.runeCost || 0) + (c.fee || 0))) + '</span></div>' : '') +
+    '<div class="line s" style="border-top:1px solid var(--line);padding-top:6px"><b>Total buy offers</b><b class="num">' + full(Math.round(tot)) + '</b></div>' +
+    '<p class="xs mut" style="margin:0">Put each buy offer at the bold price: one tick above other buyers, so yours fills first. The small price buys it right away but costs more.</p></section>';
+};
+// combo page: the numbers right under the title, where to get plates/components after What to buy
+const _vItemSimple50 = vItemSimple;
+vItemSimple = function (key) {
+  let h = _vItemSimple50(key);
+  try {
+    if (key[0] === 'r') {
+      const c = Engine.byKey(key);
+      if (c && c.kind === 'recipe') {
+        const nc = numsCard(c), i = h.indexOf('<section class="card hist"'); h = i < 0 ? h : h.slice(0, i) + nc + h.slice(i);
+        h = h.replace(/<div class="grid3 sstats"><div><div class="xs mut">Buy at<\/div>[\s\S]*?Time<\/div><div class="num">[^<]*<\/div><\/div><\/div>/, '');   /* The numbers already shows pay, get and time */
+        const cc = compCard(c); if (cc) { const j = h.indexOf('<h2>What to buy</h2>'); if (j >= 0) { const e = h.indexOf('</section>', j) + 10; h = h.slice(0, e) + cc + h.slice(e); } else { const k = h.indexOf('<section class="card sahead">'); h = k < 0 ? h + cc : h.slice(0, k) + cc + h.slice(k); } }
+      }
+    } else {
+      // an armour piece that gives plates / components: say what it gives and how it compares
+      const id = +key.slice(1);
+      for (const k in Engine.COMP) {
+        const s = Engine.COMP[k].src.find((x) => x[0] === id); if (!s || !CUNIT[k]) continue;
+        const src = compSources(k), me = src.find((x) => x.id === id), rank = src.indexOf(me); if (!me) continue;
+        const card = '<section class="card scomp"><div class="row"><h2>Gives ' + s[1] + ' ' + (s[1] === 1 ? CUNIT[k][0] : CUNIT[k][1]) + '</h2><span class="xs mut">' + F(me.per) + ' per ' + CUNIT[k][0] + '</span></div>' +
+          src.map((x, i) => '<div class="scomp-r' + (x.id === id ? ' on' : '') + '"><div><div class="sr-t">' + (i === 0 ? '<span class="gold">&#9733;</span> ' : '') + esc(Engine.name(x.id)) + '</div><div class="xs mut">gives ' + x.n + ' · ' + full(x.buy) + '</div></div><div class="num">' + F(x.per) + '<div class="xs mut">per ' + CUNIT[k][0] + '</div></div></div>').join('') +
+          '<p class="s" style="margin:6px 0 0">' + (rank === 0 ? 'This is the cheapest way to get ' + CUNIT[k][1] + ' right now.' : esc(Engine.name(src[0].id)) + ' gives them ' + F(me.per - src[0].per) + ' cheaper per ' + CUNIT[k][0] + ' right now.') + '</p></section>';
+        const j = h.indexOf('<section class="card suse">'); h = j < 0 ? h.replace('<div class="btns">', card + '<div class="btns">') : h.slice(0, j) + card + h.slice(j);
+      }
+    }
+  } catch (e) { console.error(e); }
+  return h;
+};
+// flip or combine on an armour piece: also the combos it feeds through its plates / components
+const _usesOf50 = usesOf;
+usesOf = function (id) {
+  const u = _usesOf50(id); if (u._v50) return u; u._v50 = true;
+  const keys = Object.keys(Engine.COMP).filter((k) => Engine.COMP[k].src.some((s) => s[0] === id)); if (!keys.length) return u;
+  const sp = (x) => { const a = aheadSell(x, null); return a ? a.p : (Engine.price(x) || {}).sell || 0; };
+  for (const c of USE47.all) {
+    const part = c.ins.find((x) => x.comp && keys.includes(x.comp)); if (!part || part.id === id) continue;   // already counted when this piece is the cheapest
+    const n = Engine.COMP[part.comp].src.find((s) => s[0] === id)[1], qty = part.compQty / n;
+    let sell = 0, tx = 0; for (const o of c.outs) { const v = sp(o.id); sell += v * o.qty; tx += Engine.tax(v, o.id) * o.qty; }
+    const profit = sell - tx - (c.cost - part.cost) - u.each * qty;
+    u.list.push({ c, part: Object.assign({}, part, { qty }), profit, sell, gain: profit - (u.flip || 0) * qty, need: c.ins.filter((x) => x !== part && !x.rune) });
+  }
+  u.list.sort((a, b) => b.profit - a.profit);
+  return u;
+};
+// list rows for combos: add the margin
+const _sRow50 = sRow;
+sRow = function (o) {
+  let h = _sRow50(o);
+  if (!o.href || !/^#\/item\/r\d+$/.test(o.href)) return h;
+  try { const c = Engine.byKey(o.href.slice(7)); if (c && c.cost > 0) h = h.replace(/(<div class="sr-s">[\s\S]*?)(<\/div>)/, '$1 · <span class="' + (c.profit / c.cost >= 0.01 ? 'g' : '') + '">' + (c.profit / c.cost * 100).toFixed(1) + '% margin</span>$2'); } catch (e) { console.error(e); }
+  return h;
+};

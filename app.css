@@ -527,3 +527,8 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .ssec-b.on { border-color: var(--gold, #d4a13a); background: rgba(212,161,58,.12); }
 .ssec-b.none { opacity: .45; }
 .ssec-n { margin: 6px 2px 0; }
+/* v50: the numbers, where to get plates / components */
+.snums .sstats { row-gap: 10px; }
+.scomp .scomp-r { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line, rgba(255,255,255,.08)); margin: 6px 0; }
+.scomp .scomp-r.on { border-color: var(--gold, #d4a13a); background: rgba(212,161,58,.08); }
+.scomp .scomp-r .num { text-align: right; }
