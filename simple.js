@@ -70,10 +70,10 @@ function vNowSimple() {
   if (N > safe.length) { const seen = new Set(safe.map((x) => x.c.key)); pool = safe.concat(picks('combine').concat(picks('flips')).filter((x) => !seen.has(x.c.key)).sort((a, b) => b.score - a.score).map((x) => Object.assign(x, { fit: fitsRecord(x.c), extra: true }))); }
   const best = pool.slice(0, N);
   h += '<section>' + sHead('Picks for you', '<a class="s gold" href="#/discover">See all</a>') +
-    (best.length ? best.map((x, i) => sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: x.extra && isRisky(x) ? 'Riskier' : x.fit.bad.length ? '' : 'Fits you', s: (x.c.cat === 'combine' ? 'Combo' : 'Flip') + ' · ~' + T(x.c.t1) + ' · buy ' + F(x.c.cost), v: FS(x.p.total), cls: 'up' })).join('')
+    (best.length ? best.map((x, i) => sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: x.extra && isRisky(x) ? 'Riskier' : x.fit.bad.length ? '' : 'Fits you', s: (x.c.cat === 'combine' ? 'Combo' : 'Flip') + ' ' + speedTag(x.c.t1) + ' · each ' + profRange(x.c), v: FS(x.p.total), cls: 'up' })).join('')
       : '<p class="s mut">Nothing safe fits right now. Check again in a few minutes.</p>') +
     (N < safe.length + 1 || pool.length > N ? '<button class="btn ghost smore" data-act="homeMore" data-auto="1">More options</button>' : '') +
-    '<p class="xs mut" style="margin:6px 2px 0">Sorted by what has made you money: combos first, done within an hour.' + (N > safe.length ? ' After the ' + safe.length + ' safe picks come the rest, riskier ones marked.' : '') + '</p></section>';
+    '<p class="xs mut" style="margin:6px 2px 0">Sorted by what has made you money: combos first, done within an hour. Each = profit per item, selling at once to selling patiently.' + (N > safe.length ? ' After the ' + safe.length + ' safe picks come the rest, riskier ones marked.' : '') + '</p></section>';
   h += '<button class="btn ghost small sadv" data-act="advHome">Advanced home</button>';
   return h;
 }
@@ -88,7 +88,7 @@ function vDiscover() {
     '<button class="chip ' + (UI.showF ? 'on' : '') + '" data-act="showF">Filters' + (S.filt ? ' (on)' : '') + '</button></div>' + sortNote() + profLine();
   if (UI.showF) h += filterBar() + filterPanel();
   if (cat === 'flips') h += '<p class="xs mut" style="margin:0">' + REC.combo + '</p>';
-  h += '<section class="slist">' + (shown.length ? shown.map((x, i) => { const f = fitsRecord(x.c); return sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: !f.bad.length ? 'Fits you' : isRisky(x) ? 'Riskier' : '', s: 'Buy ' + F(x.c.cost) + ' · sell ' + F(x.c.sell) + ' · ~' + T(x.c.t1), v: FS(x.p.total), cls: 'up' }); }).join('')
+  h += '<section class="slist">' + (shown.length ? shown.map((x, i) => { const f = fitsRecord(x.c); return sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: !f.bad.length ? 'Fits you' : isRisky(x) ? 'Riskier' : '', s: speedTag(x.c.t1) + ' · each ' + profRange(x.c) + ' · buy ' + F(x.c.cost), v: FS(x.p.total), cls: 'up' }); }).join('')
     : '<div class="empty">Nothing ' + (S.filt ? 'fits your filters' : 'profitable') + ' right now.</div>') + '</section>';
   if (rows.length > N) h += '<button class="btn ghost smore" data-act="showN" data-v="' + (N + 25) + '" data-auto="1">More options (' + (rows.length - N) + ' more)</button>';
   return h;
@@ -1674,4 +1674,151 @@ alertsCard = function (small) {
   const h = _alertsCard53(small); if (!h) return h; const st = pushState();
   if (!small && st !== 'on' && st !== 'off' && pushNoted !== st) { pushNoted = st; pushLog('state=' + st + ' perm=' + (typeof Notification === 'undefined' ? 'none' : Notification.permission)); }
   return h.replace(/<\/section>$/, '<p class="s" style="margin:8px 0 0;opacity:.6">Coffer ' + APP_V.replace('gpe-', '') + ' · ' + st + '</p></section>');
+};
+
+// ======================= v54: same parts, several things to make (zenyte shard + onyx): show the best one now and the others =======================
+function altsLine(x) {
+  const a = (x.alts || []).filter((y) => y.c && y.c.outs && y.c.outs.length === 1); if (a.length < 2) return '';
+  a.sort((p, q) => q.profit - p.profit);
+  const nm = (c) => c.outs[0].label.replace(/ \(.*\)$/, '');
+  return '<div class="salts"><div class="xs mut">With these parts you can make ' + a.length + ' things. Best right now:</div>' + a.map((y, i) =>
+    '<a class="line s" href="#/item/' + y.c.key + '"><span>' + (i === 0 ? '<b class="gold">&#9733; ' + esc(nm(y.c)) + '</b>' : esc(nm(y.c))) + '</span><span class="num ' + (y.profit >= 0 ? 'g' : 'r') + '">' + FS(y.profit) + ' each</span></a>').join('') + '</div>';
+}
+const _comboTradeCard54 = comboTradeCard;
+comboTradeCard = function (x) { const h = _comboTradeCard54(x), al = altsLine(x); if (!al) return h; const i = h.lastIndexOf('<p class="xs mut"'); return i < 0 ? h : h.slice(0, i) + al + h.slice(i); };
+const _comboRows54 = comboRows;
+comboRows = function () {
+  const combos = combosNow(); if (!combos.length) return '';
+  return '<section>' + sHead('Your combos') + combos.map((x) => {
+    const t = myTrade(x.c), ready = !x.missing.length, v = t ? t.total : 0, n = (x.alts || []).length;
+    const more = n > 1 ? ' <span class="xs mut">(best of ' + n + ')</span>' : '';
+    return sRow({ href: '#/item/' + x.c.key, t: x.c.name.replace(/ \(from .*\)$/, ''), badge: ready ? 'Ready' : '', s: (ready ? '<b class="gold">Make and sell at ' + F(x.c.sell) + '</b>' : 'Still to buy: ' + esc(x.missing.map((y) => y.label.replace(/ \(.*\)$/, '')).join(', '))) + more, v: FS(v), cls: pillCls(v) });
+  }).join('') + '</section>';
+};
+
+// ======================= v54: Profile, every recent finished trade in a scroll box: bought at, sold at, profit and % =======================
+Object.assign(ACT, { rtF: (el) => { UI.rtF = el.dataset.f; render(); } });
+function recentTradesCard() {
+  const all = allTx().filter((x) => x.s === 's').sort((a, b) => b.t - a.t); if (!all.length) return '';
+  const f = UI.rtF || 'all', list = all.filter((x) => f === 'all' || (f === 'win' ? x.pr > 0 : f === 'loss' ? x.pr != null && x.pr < 0 : true));
+  const win = all.filter((x) => x.pr > 0).length, loss = all.filter((x) => x.pr != null && x.pr < 0).length;
+  const chip = (k, l) => '<button class="chip ' + (f === k ? 'on' : '') + '" data-act="rtF" data-f="' + k + '">' + l + '</button>';
+  const when = (t) => new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+  const rows = list.map((x) => {
+    const q = x.q || 1, known = x.pr != null, cost = known ? x.p * q - (x.tx || 0) - x.pr : null, pct = known && cost > 0 ? x.pr / cost * 100 : null;
+    const nm = x.n || Engine.name(x.id) || 'Item';
+    return '<a class="rt-r" href="#/item/i' + x.id + '"><div class="rt-a"><b>' + esc(nm) + (q > 1 ? ' <span class="mut">x' + full(q) + '</span>' : '') + '</b><span class="xs mut">' + when(x.t) + (x.cid ? ' · T' + x.cid : '') + '</span>' +
+      '<span class="xs">' + (known ? 'Bought ' + F(cost / q) + ' &#8594; sold ' + F(x.p) : 'Sold ' + F(x.p) + ' · <span class="r">buy price unknown</span>') + '</span></div>' +
+      '<div class="rt-b"><b class="num ' + (!known ? 'mut' : x.pr >= 0 ? 'g' : 'r') + '">' + (known ? FS(x.pr) : '?') + '</b><span class="xs num ' + (pct == null ? 'mut' : pct >= 0 ? 'g' : 'r') + '">' + (pct == null ? '' : (pct >= 0 ? '+' : '') + pct.toFixed(1) + '%') + '</span></div></a>';
+  }).join('');
+  const sum = list.reduce((a, x) => a + (x.pr || 0), 0);
+  return '<section class="card rt"><div class="row"><h2>Recent trades</h2><span class="xs mut">' + all.length + ' sold · ' + win + ' won · ' + loss + ' lost</span></div>' +
+    '<div class="chips">' + chip('all', 'All') + chip('win', 'Wins') + chip('loss', 'Losses') + '</div>' +
+    '<div class="rt-list" tabindex="0" aria-label="Recent trades, scroll for more">' + (rows || '<p class="s mut">None yet.</p>') + '</div>' +
+    '<div class="row xs mut" style="margin-top:6px"><span>Profit after GE tax. % = profit on what you paid.</span><b class="num ' + (sum >= 0 ? 'g' : 'r') + '">' + FS(sum) + '</b></div></section>';
+}
+const _vProfile54 = vProfile;
+vProfile = function () { const h = _vProfile54(), c = recentTradesCard(); if (!c) return h; const i = h.indexOf('</section>'); return i < 0 ? h + c : h.slice(0, i + 10) + c + h.slice(i + 10); };
+
+// ======================= v54: gold pop-up for both the PC's DO NOT MISS and the app's BIG CHANCE, with coin confetti =======================
+function coinConfetti() {
+  try { if (window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches) return; } catch (e) { /* ignore */ }
+  const cv = document.createElement('canvas'); cv.className = 'coinfx'; cv.setAttribute('aria-hidden', 'true'); document.body.appendChild(cv);
+  const dpr = Math.min(2, window.devicePixelRatio || 1), W = innerWidth, H = innerHeight; cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr);
+  const N = Math.min(140, Math.round(W * H / 5000)), cs = [];
+  for (let i = 0; i < N; i++) { const burst = i < N * 0.45; cs.push({ x: burst ? W / 2 + (Math.random() - .5) * 60 : Math.random() * W, y: burst ? H * 0.42 : -20 - Math.random() * H * 0.5, vx: burst ? (Math.random() - .5) * 14 : (Math.random() - .5) * 2, vy: burst ? -6 - Math.random() * 10 : 2 + Math.random() * 3, r: 6 + Math.random() * 7, a: Math.random() * 6.28, va: .08 + Math.random() * .2 }); }
+  const t0 = performance.now(), dur = 2600;
+  const step = (t) => {
+    const k = (t - t0) / dur; g.clearRect(0, 0, W, H);
+    if (k < .18) { g.fillStyle = 'rgba(255,214,110,' + (.22 * (1 - k / .18)) + ')'; g.fillRect(0, 0, W, H); }   /* quick gold flash */
+    for (const c of cs) {
+      c.vy += .32; c.vx *= .99; c.x += c.vx; c.y += c.vy; c.a += c.va;
+      const sx = Math.abs(Math.cos(c.a)) * c.r + .6;   /* the coin spins: it gets thin and wide */
+      g.save(); g.globalAlpha = k > .75 ? Math.max(0, (1 - k) / .25) : 1; g.translate(c.x, c.y);
+      const gr = g.createLinearGradient(-sx, -c.r, sx, c.r); gr.addColorStop(0, '#fff1b8'); gr.addColorStop(.45, '#f3c64e'); gr.addColorStop(1, '#a8741a');
+      g.fillStyle = gr; g.beginPath(); g.ellipse(0, 0, sx, c.r, 0, 0, 6.283); g.fill();
+      g.strokeStyle = 'rgba(120,80,10,.7)'; g.lineWidth = 1.2; g.stroke(); g.restore();
+    }
+    if (k < 1) requestAnimationFrame(step); else cv.remove();
+  };
+  requestAnimationFrame(step);
+}
+let HOT_CUR = null;
+hotClose = function (open) {
+  const h = HOT_CUR, el = document.querySelector('.hotm');
+  if (h) {
+    if (h.src === 'app') { S.chanceSeen = Object.assign(S.chanceSeen || {}, { [h.key]: Date.now() }); save(); UI.chance = null; }
+    else { const s = hotSeen(); s[h.at] = 1; const ks = Object.keys(s); if (ks.length > 40) delete s[ks[0]]; localStorage.setItem(HOTSEEN, JSON.stringify(s)); }
+  }
+  if (el) el.remove(); HOT_CUR = null; if (open && h) location.hash = '#/item/' + h.key;
+};
+showHot = function (force) {
+  const h = force || hotNow(); if (!h || document.querySelector('.hotm')) return;
+  HOT_CUR = h;
+  let c = null; try { c = Engine.byKey(h.key); } catch (e) { /* not in this version */ }
+  const nowPr = h.src !== 'app' && c && typeof c.profit === 'number' ? c.profit : null, moved = nowPr != null && nowPr < h.pr * 0.5;
+  const left = Math.max(0, Math.round((h.exp * 1000 - Date.now()) / 60000));
+  const line = (k, v, cls) => v == null || v === '' ? '' : '<div class="hotm-l"><span>' + k + '</span><b class="' + (cls || '') + '">' + v + '</b></div>';
+  const el = document.createElement('div'); el.className = 'hotm'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', (h.src === 'app' ? 'Big chance: ' : 'Do not miss: ') + h.n);
+  el.innerHTML = '<div class="hotm-card"><div class="hotm-top">' + (h.src === 'app' ? 'BIG CHANCE' : 'DO NOT MISS') + '</div>' +
+    '<div class="hotm-frame"><img alt="" src="' + iconOf(h.id) + '" onerror="this.onerror=null;this.src=\'icons/logo-coin.png\'"></div>' +
+    '<h2>' + esc(h.n) + '</h2><div class="hotm-pr">' + FS(h.pr) + ' <span>' + (h.amt > 1 ? 'for ' + full(h.amt) : 'each') + '</span></div><div class="hotm-act">Act now!</div>' +
+    '<div class="hotm-ls">' + line(h.how === 'Make' ? 'Buy the parts for' : 'Buy at', h.buy ? F(h.buy) : null) + line('Sell at', h.sell ? F(h.sell) : null) +
+    line('Even buying and selling at once', h.rush != null ? FS(h.rush) : null, h.rush >= 0 ? 'g' : 'r') + line('Normal profit', h.med != null ? FS(h.med) : null) +
+    line('Checked twice', h.c1 ? hm(h.c1) + ' and ' + hm(h.c2) : null) + line('Trades last hour', h.vol != null ? String(h.vol) : null) + line('Time to finish', h.t1 || null) +
+    (nowPr != null ? line('Coffer right now', FS(nowPr) + ' each', moved ? 'r' : 'g') : '') + '</div>' +
+    (moved ? '<p class="hotm-warn">The price moved since your PC checked. Open it and check before you buy.</p>' : '<p class="hotm-note">' + (h.src === 'app' ? 'Profits even if you buy and sell right away. Good while prices hold.' : 'Your PC found this, checked it twice and it is still live. Good for about ' + left + ' more min.') + '</p>') +
+    '<div class="hotm-b"><button class="btn" data-hot="open">Open it</button><button class="btn ghost" data-hot="no">Not now</button></div></div>';
+  el.addEventListener('click', (e) => { const b = e.target.closest('[data-hot]'); if (b) hotClose(b.dataset.hot === 'open'); else if (e.target === el) hotClose(false); });
+  document.body.appendChild(el); coinConfetti();
+  try { if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([120, 60, 120]); } catch (e) { /* no vibration */ }
+  const b = el.querySelector('[data-hot="open"]'); if (b) b.focus();
+};
+/* the app's own BIG CHANCE now opens the same gold pop-up instead of the small banner */
+drawChance = function () {
+  const old = $('#chance'); if (old) { clearTimeout(old._t); old.remove(); }
+  const ok = ['now', 'combine', 'flips', 'skilling', 'trades', 'favs'].includes(UI.route) && !UI.missSheet && !(S.pending || []).length && !document.querySelector('.hotm');
+  if (!ok) return;
+  const x = bigChance(); if (!x) return;
+  const c = x.c, amt = Math.max(1, x.p.amt || 1), now = Math.floor(Date.now() / 1000);
+  showHot({ src: 'app', at: 'c-' + c.key, exp: now + 1800, key: c.key, n: c.name, how: c.kind === 'flip' ? 'Flip' : 'Make', id: c.outs && c.outs[0] ? c.outs[0].id : c.id,
+    pr: x.p.total, amt, buy: c.cost, sell: c.sell, rush: c.instantProfit * amt, t1: '~' + T(c.t1) });
+};
+
+// ======================= v54: speed tag, profit range, slower picks on Home, fast-trade box on the item card =======================
+function speedTag(t1) {
+  const m = +t1 || 0, k = m <= 30 ? ['fast', 'Fast'] : m <= 90 ? ['good', 'Good'] : m <= 240 ? ['slow', 'Slow'] : ['vslow', 'Very slow'];
+  return '<span class="spd spd-' + k[0] + '">' + k[1] + '</span> ~' + T(m);
+}
+/* per item: selling at once (instant sell price) to selling patiently (one tick under other sellers) */
+function profRange(c) {
+  const hi = c.profit, lo = typeof c.instantProfit === 'number' ? c.instantProfit : hi, a = Math.min(lo, hi), b = Math.max(lo, hi);
+  if (Math.abs(b - a) < Math.max(1000, Math.abs(b) * 0.05)) return '<b class="' + (b >= 0 ? 'g' : 'r') + '">' + FS(b) + '</b>';
+  return '<b class="' + (a >= 0 ? 'g' : 'r') + '">' + FS(a) + '</b> to <b class="' + (b >= 0 ? 'g' : 'r') + '">' + FS(b) + '</b>';
+}
+function slowPicksCard() {
+  let pool = []; try { pool = picks('combine').concat(picks('flips')); } catch (e) { return ''; }
+  const list = pool.filter((x) => x.c.t1 > 90 && x.p.total >= 100000 && !isRisky(x)).sort((a, b) => b.p.total - a.p.total).slice(0, 4);
+  if (!list.length) return '';
+  return '<section>' + sHead('Slower, bigger profit') + list.map((x) => sRow({ href: '#/item/' + x.c.key, id: x.c.outs[0].id, t: shortName(x.c), s: (x.c.cat === 'combine' ? 'Combo' : 'Flip') + ' ' + speedTag(x.c.t1) + ' · each ' + profRange(x.c), v: FS(x.p.total), cls: 'up' })).join('') +
+    '<p class="xs mut" style="margin:6px 2px 0">These take longer to buy and sell, but pay more. Good for a slot you can leave alone.</p></section>';
+}
+const _vNowSimple54 = vNowSimple;
+vNowSimple = function () { const h = _vNowSimple54(), c = slowPicksCard(), i = h.lastIndexOf('<button class="btn ghost small sadv"'); return c && i > 0 ? h.slice(0, i) + c + h.slice(i) : h + c; };
+function fastBox(c) {
+  let n = null; try { n = comboNums(c); } catch (e) { return ''; }
+  if (!n || !isFinite(n.worst)) return '';
+  const pat = n.profit, fs = typeof c.instantProfit === 'number' ? c.instantProfit : null;
+  const box = (k, v, d) => '<div class="fb-c"><div class="xs mut">' + k + '</div><div class="num ' + (v >= 0 ? 'g' : 'r') + '">' + FS(v) + '</div><div class="xs soft">' + d + '</div></div>';
+  return '<section class="card fastbox"><div class="row"><h2>What you make per item</h2><span>' + speedTag(c.t1) + '</span></div><div class="fb">' +
+    box('Fast trade', n.worst, 'buy now and sell now') + (fs != null ? box('Sell at once', fs, 'buy with offers, sell now') : '') + box('Patient', pat, 'offers on both sides') + '</div>' +
+    (n.worst < 0 ? '<p class="xs r" style="margin:6px 0 0">A fast trade loses money here. Use offers and wait.</p>' : '<p class="xs g" style="margin:6px 0 0">Even a fast trade makes money here.</p>') + '</section>';
+}
+const _vItem54 = vItem;
+vItem = function (key) {
+  const h = _vItem54(key); if (!S.simple || !key || key[0] === 'i') return h;
+  let c = null; try { c = Engine.byKey(key); } catch (e) { return h; } if (!c) return h;
+  const fb = fastBox(c); if (!fb) return h;
+  const i = h.indexOf('<section class="card snums"'); return i < 0 ? h : h.slice(0, i) + fb + h.slice(i);
 };

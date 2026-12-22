@@ -59,7 +59,7 @@ const Engine = (() => {
     return noTaxIds.has(+id);
   };
   const tax = (p, id) => (p < 50 || taxFree(id) ? 0 : Math.min(Math.floor(p * 0.02), 5e6));
-  const isRune = (id) => id >= 554 && id <= 566;
+  const isRune = (id) => (id >= 554 && id <= 566) || id === 2357 || id === 1759;   // runes, plus gold bar and ball of wool: cheap extras, not parts to track
 
   // One item's prices. buy/sell are the realistic prices: no cheaper buy than the hour's average
   // instant-sell price, no higher sale than the hour's average instant-buy price, so one lucky trade

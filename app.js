@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v53';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v54';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -361,7 +361,7 @@ function notifyFill(title, body, href, cls) {
   box.prepend(el); while (box.children.length > 3) box.lastChild.remove();
   setTimeout(() => el.remove(), 8000);
   if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) { /* not supported */ }
-  if (S.sysNotif && 'Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+  if (S.sysNotif && !UI.pushSub && 'Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {   // v54: with Coffer alerts on, the PC already sends this to every device
     navigator.serviceWorker.ready.then((reg) => reg.showNotification('Coffer: ' + title, { body, icon: 'icons/icon-192.png', badge: 'icons/favicon.png', tag: 'fill-' + Date.now(), data: { href } })).catch(() => { /* no pop-up, banner still shown */ });
   }
 }
@@ -484,7 +484,7 @@ function cardParts(c, p, force) {
   const sellRow = (x) => { const pp = x.p; oldest = Math.max(oldest, pp.age || 0); slowest = Math.min(slowest, pp.vol || 0);
     return '<div class="pr"><div class="pn"><span class="side s">SELL</span>' + esc(x.label) + '</div><div class="pv"><span class="xs mut">sell at </span><b class="num">' + full(x.unit) + '</b></div><div class="pdt">right away ' + full(pp.low) + ' · tax ' + full(x.tax || 0) + ' · traded ' + ago(pp.fresh) + '</div></div>'; };
   let h = '<div class="parts">' + buys.map(buyRow).join('') + (c.outs || []).filter((x) => x.p).map(sellRow).join('');
-  if (c.runeCost) h += '<div class="pdt" style="padding:2px 0 0">Runes ~' + full(c.runeCost) + ' each, already counted</div>';
+  if (c.runeCost) h += '<div class="pdt" style="padding:2px 0 0">Runes and small extras ~' + full(c.runeCost) + ' each, already counted</div>';
   if (c.fee) h += '<div class="pdt" style="padding:2px 0 0">NPC fee ' + full(c.fee) + ', already counted</div>';
   const roi = c.cost ? c.profit / c.cost * 100 : 0;
   const facts = ['<span class="tag">' + roi.toFixed(roi < 1 ? 2 : 1) + '% return</span>'];
@@ -970,7 +970,7 @@ function playCard(c, p) {
     '<div class="line"><span class="soft">Full buy limit (' + F(full) + ')</span><span class="num">~' + T(c.playEach * full) + '</span></div>' +
     '<div class="line"><span class="soft">What sells in ' + winLbl() + ' (' + F(n) + ')</span><span class="num">~' + T(c.playEach * n) + '</span></div>' +
     '<div class="line"><span class="soft">Made per hour of play</span><span class="num">' + F(perHr) + '</span></div>' +
-    (c.runeCost ? '<div class="line"><span class="soft">Runes per item (in Buy already)</span><span class="num">' + F(c.runeCost) + '</span></div><div class="line"><span class="soft">Runes for the full limit</span><span class="num">' + F(c.runeCost * full) + '</span></div>' : '') +
+    (c.runeCost ? '<div class="line"><span class="soft">Runes and extras per item (in Buy already)</span><span class="num">' + F(c.runeCost) + '</span></div><div class="line"><span class="soft">Runes for the full limit</span><span class="num">' + F(c.runeCost * full) + '</span></div>' : '') +
     '<div class="line tot"><span>Profit for the full limit</span><span class="num ' + (c.profit >= 0 ? 'g' : 'r') + '">' + FS(c.profit * full) + '</span></div>' +
     '<p class="note" style="margin:0">Play time is clicking time in the game, from game ticks. Buying and selling on the GE comes on top.</p></section>';
 }
@@ -1003,8 +1003,10 @@ function openCombos() {
     const missing = c.ins.filter((x) => !x.rune && haveQty(x, hold) < x.qty - 1e-9);   // v28: counts amounts (1 helmet is not 3 plates)
     const have = haveFor(c, hold), r = Engine.rescue(c, have);
     const key = real.map((x) => x.id).sort().join(',');
-    const score = missing.length ? r.finishNow.total : 1e15;
-    if (!best[key] || best[key].score < score) best[key] = { c, r, have, missing, real, score, n: 0 };
+    const score = missing.length ? r.finishNow.total : 1e15 + c.profit;   // v54: same parts, several things to make (zenyte): the most profitable now wins
+    const alt = { c, profit: missing.length ? r.finishNow.total : c.profit }, alts = best[key] ? best[key].alts : [];
+    alts.push(alt);
+    if (!best[key] || best[key].score < score) best[key] = { c, r, have, missing, real, score, n: 0, alts };
     best[key].n++;
   }
   // a part already used in a ready combo is not "stuck" in another one
