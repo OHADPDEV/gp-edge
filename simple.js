@@ -94,32 +94,67 @@ function vDiscover() {
   return h;
 }
 
-// ---------- v31: sell prices for fast, medium and patient selling ----------
-// From the last 24 hours of real sales (hourly), not one flat average. Fast = where it sells right now,
-// medium = reached in about 4 hours of 10 (sells in 1-3 hours), patient = about 1 hour of 7 (overnight). When the price is
-// climbing (last 6 hours above the day's middle) the targets follow the climb.
+// ---------- v39: two sell prices: Predicted (where the price is heading in the next minutes) and Fast (sell now) ----------
+// Ohad: the price you can sell at right now can be low while the last trade was higher and the price is climbing.
+// Predicted reads the last 3 hours in 5-minute steps: the trend of the last 90 minutes, the latest real trade and how often
+// the price has touched each level, then projects 30 minutes ahead (never above the recent top). Fast = today's live price.
+function hist5(id) {
+  const k = id + '|5m', c = HCACHE[k];
+  if (!c || (c.at && !c.loading && Date.now() - c.at > 3e5)) {
+    HCACHE[k] = { loading: true, d: c && c.d };
+    loadHist(id, '5m').then((d) => { HCACHE[k] = { d, at: Date.now() }; if (UI.route === 'item' && !typing()) render(); })
+      .catch((e) => { HCACHE[k] = { err: e.message, at: Date.now() }; });
+  }
+  const d = (HCACHE[k] || {}).d; if (!d) return null;
+  const now = Date.now() / 1000;
+  return d.filter((x) => x.avgHighPrice && now - x.timestamp <= 3 * 3600).map((x) => ({ p: x.avgHighPrice, t: x.timestamp, v: x.highPriceVolume || 0 }));
+}
+function trendOf(pts, mins) {   // straight-line fit over the last `mins` minutes: gp per minute, and % per hour
+  const now = Date.now() / 1000, a = pts.filter((x) => now - x.t <= mins * 60); if (a.length < 4) return { slope: 0, pct: 0, n: a.length };
+  const xs = a.map((x) => (x.t - now) / 60), ys = a.map((x) => x.p), mx = xs.reduce((s, v) => s + v, 0) / xs.length, my = ys.reduce((s, v) => s + v, 0) / ys.length;
+  let num = 0, den = 0; for (let i = 0; i < xs.length; i++) { num += (xs[i] - mx) * (ys[i] - my); den += (xs[i] - mx) ** 2; }
+  const slope = den ? num / den : 0; return { slope, pct: my ? slope * 60 / my * 100 : 0, n: a.length, level: my + slope * (0 - mx) };
+}
 function sellTiers(id, baseCost, outQty) {
-  const p = Engine.price(id), H = hist7(id); if (!p) return null;
-  if (!H) return { loading: true };
-  const hi = H.hi, now = Date.now() / 1000, last = (h) => hi.filter((x) => now - x.t <= h * 3600);
-  const r3 = last(3), r6 = last(6), med24 = pctl(hi, 0.5) || p.sell, med6 = pctl(r6, 0.5) || med24;
-  const rising = med6 > med24 * 1.01;
-  let fast = Math.min(p.high, Math.max(p.sell, pctl(r3, 0.5) || p.avgHigh || p.sell));
-  const W = rising && r6.length >= 4 ? r6 : hi;   // climbing: judge by the last 6 hours, else the whole day
-  let mid = Math.max(fast, pctl(W, 0.6) || fast), slow = Math.max(mid, pctl(W, 0.85) || mid);
+  const p = Engine.price(id); if (!p) return null;
+  const H5 = hist5(id), H = hist7(id);
+  if (!H5 && !H) return { loading: true };
   const q = outQty || 1, prof = (T0) => (T0 - Engine.tax(T0)) * q - baseCost;
-  const wait = (T0) => { const ch = shareOf(W, (x) => x.p >= T0); return { ch, txt: ch >= 0.5 ? 'minutes' : ch > 0 ? '~' + T(Math.min(1440, 60 / ch)) : 'not reached today' }; };
-  const tier = (k, l, T0) => Object.assign({ k, l, p: Math.round(T0), pr: prof(Math.round(T0)) }, wait(T0));
-  const fastT = tier('fast', 'Fast', fast); fastT.txt = 'minutes';
-  return { rising, list: [fastT, tier('mid', 'Medium', mid), tier('slow', 'Patient', slow)].filter((t, i, a) => i === 0 || t.p > a[i - 1].p) };
+  const fast = Math.round(p.sell), dump = Math.round(p.low);
+  const pts = H5 && H5.length >= 6 ? H5 : (H ? H.hi : []);
+  const t90 = trendOf(pts, 90), t30 = trendOf(pts, 30), now = Date.now() / 1000;
+  const lastTrade = p.high, lastAge = now - ((Engine.st.latest[id] || {}).highTime || 0);   // the newest real instant-buy trade
+  const recent = pts.filter((x) => now - x.t <= 20 * 60).map((x) => x.p), level = Math.max(recent.length ? recent.reduce((s, v) => s + v, 0) / recent.length : fast, fast);
+  const topRecent = Math.max(...pts.map((x) => x.p), lastTrade), top24 = H && H.hi.length ? pctl(H.hi, 0.95) : topRecent;
+  const cap = Math.max(topRecent, top24) * 1.003;
+  const climbing = t90.slope > 0 && t30.slope >= 0;
+  let pred = level, why = [];
+  if (climbing) { pred = level + t90.slope * 30; why.push('up ' + t90.pct.toFixed(1) + '% an hour lately'); }
+  let byTrade = false;   // when falling, one high trade is a blip, not a target
+  if (lastAge < 900 && lastTrade > pred && lastTrade > fast && (t90.slope >= 0 || t30.slope > 0)) { pred = lastTrade; byTrade = true; why.push('last trade ' + F(lastTrade) + ' ' + T(lastAge / 60) + ' ago'); }
+  pred = Math.round(Math.max(fast, Math.min(pred, cap)));
+  if (pred > fast && pred - fast < fast * 0.0015) pred = fast;   // a tiny edge is not worth waiting for
+  const touched = pts.length ? shareOf(pts, (x) => x.p >= pred) : 0;
+  let mins = pred <= fast ? 0 : climbing && t90.slope > 0 ? (pred - level) / t90.slope : touched > 0 ? 5 / touched : 90;
+  if (byTrade && pred <= lastTrade) mins = Math.min(mins, touched > 0 ? 5 / touched : 20, 30);   // it already traded there minutes ago
+  mins = pred <= fast ? 0 : Math.max(5, Math.min(120, mins));
+  let conf = 0; if (climbing) conf++; if (t30.slope > 0) conf++; if (lastAge < 900 && lastTrade >= pred) conf++; if (touched >= 0.25) conf++; if (p.v5m >= 2) conf++;
+  const confTxt = pred <= fast ? '' : conf >= 4 ? 'High' : conf >= 2 ? 'Medium' : 'Low';
+  const predT = { k: 'pred', l: 'Predicted', p: pred, pr: prof(pred), txt: pred <= fast ? 'minutes' : '~' + T(mins), conf: confTxt, why: why.join(' · '), mins };
+  const fastT = { k: 'fast', l: 'Fast', p: fast, pr: prof(fast), txt: 'minutes', dump, dumpPr: prof(dump) };
+  return { rising: climbing, t90, t30, flat: pred <= fast, list: [predT, fastT] };
 }
 function tiersCard(st, note) {
   if (!st) return '';
-  if (st.loading) return '<section class="card"><h2>Sell prices</h2><p class="s mut" style="margin:0">Checking the last 24 hours of sales…</p></section>';
-  return '<section class="card stiers"><div class="row"><h2>Sell prices</h2>' + (st.rising ? '<span class="tag safe">Price climbing</span>' : '') + '</div>' +
-    st.list.map((t) => '<div class="stier' + (t.k === 'mid' ? ' rec' : '') + '"><div><div class="sr-t">' + t.l + (t.k === 'mid' ? ' <span class="sbadge">Recommended</span>' : '') + '</div><div class="sr-s">Sells in ' + t.txt + (t.k !== 'fast' && t.ch > 0 ? ' · reached in ' + Math.round(t.ch * 100) + '% of ' + (st.rising ? 'the last 6 hours' : 'today\'s hours') : '') + '</div></div>' +
-      '<div style="text-align:right"><div class="num" style="font-weight:700">' + full(t.p) + '</div><div class="xs ' + (t.pr >= 0 ? 'g' : 'r') + '">' + FS(t.pr) + ' profit</div></div></div>').join('') +
-    '<p class="xs mut" style="margin:0">' + (note || 'From today\'s real sales, after GE tax.') + '</p></section>';
+  if (st.loading) return '<section class="card"><h2>Sell prices</h2><p class="s mut" style="margin:0">Reading the last 3 hours of trades…</p></section>';
+  const [pr, fa] = st.list, gain = pr.pr - fa.pr;
+  return '<section class="card stiers"><div class="row"><h2>Sell prices</h2>' + (st.rising ? '<span class="tag safe">Price climbing</span>' : st.t90 && st.t90.slope < 0 && st.t30 && st.t30.slope > 0 ? '<span class="tag safe">Bouncing back</span>' : st.t90 && st.t90.slope < 0 ? '<span class="tag warn">Price falling</span>' : '') + '</div>' +
+    '<div class="stier rec"><div><div class="sr-t">Predicted' + (pr.conf ? ' <span class="sbadge">' + pr.conf + ' confidence</span>' : '') + '</div><div class="sr-s">' +
+      (st.flat ? (st.t90 && st.t90.slope < 0 ? 'The price is falling: Fast is the best price now.' : 'No climb to wait for: Fast is the best price now.') : 'Likely in ' + pr.txt + (pr.why ? ' · ' + esc(pr.why) : '') + (gain > 0 ? ' · <span class="g">' + FS(gain) + ' more than Fast</span>' : '')) + '</div></div>' +
+      '<div style="text-align:right"><div class="num" style="font-weight:700">' + full(pr.p) + '</div><div class="xs ' + (pr.pr >= 0 ? 'g' : 'r') + '">' + FS(pr.pr) + ' profit</div></div></div>' +
+    '<div class="stier"><div><div class="sr-t">Fast</div><div class="sr-s">Sells in minutes at today\'s live price. Use it for a quick flip, or to free the slot for a better trade.</div></div>' +
+      '<div style="text-align:right"><div class="num" style="font-weight:700">' + full(fa.p) + '</div><div class="xs ' + (fa.pr >= 0 ? 'g' : 'r') + '">' + FS(fa.pr) + ' profit</div></div></div>' +
+    '<p class="xs mut" style="margin:0">Dump it right away at ' + full(fa.dump) + ' (' + FS(fa.dumpPr) + '). ' + (note || 'After GE tax.') + ' Predicted is an estimate from the last 3 hours, not a promise: if it has not filled by then, drop to Fast.</p></section>';
 }
 // what to buy for a combo: every part with the price to put your buy offer at
 function partsCard(c) {
@@ -295,9 +330,9 @@ function vItemSimple(key) {
   // v31: price the sale from today's real sales (fast / medium / patient), not one flat average
   const held = !c && p ? posFor([id]) : null, paidEach = held && held.held ? held.cost / held.held : 0;
   const tiers = !p ? null : c ? (c.outs.length === 1 ? sellTiers(id, c.sell - c.tax - c.profit, c.outs[0].qty) : null) : sellTiers(id, paidEach || p.buy, 1);
-  const rec = tiers && tiers.list ? (tiers.list.find((t) => t.k === 'mid') || tiers.list[0]) : null;
-  if (c) h += '<div class="sbig ' + ((rec ? rec.pr : c.profit) >= 0 ? 'g' : 'r') + '">' + FS(rec ? rec.pr : c.profit) + '</div><div class="s mut" style="margin-top:-6px">' + (rec ? 'profit each if you sell at ' + full(rec.p) + ' (sells in ' + rec.txt + ')' : 'profit each, after tax · about ' + T(c.t1) + ' to fill') + '</div>';
-  else if (p) h += '<div class="sbig">' + full(rec ? rec.p : p.sell) + '</div><div class="s mut" style="margin-top:-6px">' + (rec ? 'recommended sell price (sells in ' + rec.txt + ')' : 'sell price') + ' · ' + F(p.vol) + ' trades an hour</div>';
+  const rec = tiers && tiers.list ? tiers.list[0] : null;   // v39: Predicted
+  if (c) h += '<div class="sbig ' + ((rec ? rec.pr : c.profit) >= 0 ? 'g' : 'r') + '">' + FS(rec ? rec.pr : c.profit) + '</div><div class="s mut" style="margin-top:-6px">' + (rec ? 'profit each at the predicted sell price ' + full(rec.p) + ' (likely in ' + rec.txt + ')' : 'profit each, after tax · about ' + T(c.t1) + ' to fill') + '</div>';
+  else if (p) h += '<div class="sbig">' + full(rec ? rec.p : p.sell) + '</div><div class="s mut" style="margin-top:-6px">' + (rec ? 'predicted sell price (likely in ' + rec.txt + ')' : 'sell price') + ' · ' + F(p.vol) + ' trades an hour</div>';
   h += histCard(id);
   if (p) {
     const buy = c ? c.cost : p.buy, sell = rec ? rec.p : c ? c.sell : p.sell;
