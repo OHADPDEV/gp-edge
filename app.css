@@ -459,3 +459,9 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .ssup-list { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line, rgba(255,255,255,.12)); padding-top: 8px; }
 .ssup-x { font-size: 1.1rem; line-height: 1; }
 #toast { z-index: 95; }
+/* v43: chart labels sit in their own column, never on the lines */
+.hwrap { display: grid; grid-template-columns: 1fr auto; gap: 6px; align-items: stretch; }
+.hwrap .hchart { height: 140px; }
+.hy { display: flex; flex-direction: column; justify-content: space-between; font-size: .7rem; color: var(--dim); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; padding: 5px 0; }
+.hx { display: flex; justify-content: space-between; margin: -4px 56px 0 0; font-variant-numeric: tabular-nums; }
+.sahead .line { align-items: center; }

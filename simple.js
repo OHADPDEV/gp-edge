@@ -336,7 +336,7 @@ function vItemSimple(key) {
   else if (p) h += '<div class="sbig">' + full(rec ? rec.p : p.sell) + '</div><div class="s mut" style="margin-top:-6px">' + (rec ? 'predicted sell price (likely in ' + rec.txt + ')' : 'sell price') + ' · ' + F(p.vol) + ' trades an hour</div>';
   h += histCard(id);
   if (p) {
-    const buy = c ? c.cost : p.buy, sell = rec ? rec.p : c ? c.sell : p.sell;
+    const ab = c ? null : aheadBuy(id), as = aheadSell(id, tiers), buy = c ? c.cost : paidEach || (ab ? ab.p : p.buy), sell = as ? as.p : rec ? rec.p : c ? c.sell : p.sell;   // v43: the stay-ahead prices
     h += '<div class="grid3 sstats"><div><div class="xs mut">Buy at</div><div class="num">' + full(buy) + '</div></div><div><div class="xs mut">Sell at</div><div class="num">' + full(sell) + '</div></div><div><div class="xs mut">Time</div><div class="num">' + (c ? '~' + T(c.t1) : F(p.vol) + '/h') + '</div></div></div>';
     if (c) h += partsCard(c);
     h += tiersCard(tiers, c ? 'Profit counts every part at its buy-offer price, after GE tax.' : paidEach ? 'Profit counts what you paid (' + full(Math.round(paidEach)) + ' each), after GE tax.' : 'Profit if you buy at ' + full(p.buy) + ', after GE tax.');
@@ -709,3 +709,103 @@ const _vSettings42 = vSettings;
 vSettings = function () { const h = _vSettings42(), i = h.indexOf('<section'); return i < 0 ? h + supBtn() : h.slice(0, i) + supBtn() + h.slice(i); };
 const _vItem42 = vItem;
 vItem = function (key) { const h = _vItem42(key); let nm = ''; try { const c = key[0] === 'i' ? null : Engine.byKey(key); nm = c ? c.name : Engine.name(+key.slice(1)); } catch (e) { /* ignore */ } return h + supBtn(nm ? 'About ' + nm + ': ' : ''); };
+
+// ======================= v43: stay-ahead prices + cleaner price chart =======================
+// Other flippers park buy offers at the recent instant-sell price and sell offers at the recent instant-buy price.
+// Stay ahead: buy one "tick" above the buyers and sell one tick under the sellers, so your offers fill first.
+// When the price is climbing, lean into where it is heading (a little more on the buy, the predicted price on the sell),
+// capped so it never chases: nothing above today's recent top, and the buy always leaves room for profit after tax.
+function tickOf(price) { return price < 1000 ? 1 : price < 1e5 ? Math.max(1, Math.round(price * 0.0005)) : Math.ceil(price * 0.0004 / 100) * 100; }
+function raw5(id) { hist5(id); const c = HCACHE[id + '|5m']; return c && c.d ? c.d : null; }
+function aheadBuy(id) {
+  const p = Engine.price(id); if (!p) return null;
+  const d = raw5(id), now = Date.now() / 1000, tick = tickOf(p.low || p.buy);
+  const lows = d ? d.filter((x) => x.avgLowPrice && now - x.timestamp <= 3 * 3600).map((x) => ({ p: x.avgLowPrice, t: x.timestamp })) : [];
+  const tr = trendOf(lows, 90), base = Math.max(p.low || 0, p.buy || 0);
+  let b = base + tick, why = 'one tick above other buyers';
+  if (tr.slope > 0 && tr.n >= 4 && trendOf(lows, 30).slope >= 0) { const lean = Math.min(base + tr.slope * 20, base * 1.003); /* lean at most 0.3%: nothing risky */ if (lean > b) { b = lean; why = 'buyers are paying more each hour (+' + tr.pct.toFixed(1) + '%/hr), so it leans ahead'; } }
+  const ceil = (p.high || b) - tick; if (b > ceil) { b = Math.max(base, ceil); why = 'as close to the sellers as it can go'; }
+  return { p: Math.round(b), why, tick, base, rising: tr.slope > 0 };
+}
+function aheadSell(id, tiers) {
+  const p = Engine.price(id); if (!p) return null;
+  const tick = tickOf(p.high || p.sell), pr = tiers && tiers.list ? tiers.list[0] : null, climbing = tiers && tiers.rising;
+  let s = (p.high || p.sell) - tick, why = 'one tick under other sellers';
+  if (pr && !tiers.flat && climbing && pr.conf !== 'Low' && pr.p - tick > s) { s = pr.p - tick; why = 'the price is climbing: just under where it is heading'; }
+  else if (tiers && tiers.t90 && tiers.t90.slope < 0) why = 'the price is falling: list now, one tick under other sellers';
+  s = Math.max(s, p.sell || 0);
+  return { p: Math.round(s), why, tick };
+}
+function aheadCard(id, c, tiers, paidEach) {
+  const p = Engine.price(id); if (!p) return '';
+  const outQ = c ? c.outs[0].qty : 1, sell = aheadSell(id, tiers); if (!sell) return '';
+  let buyTot, buyLine;
+  if (c) {
+    const parts = c.ins.filter((x) => !x.rune);
+    buyTot = parts.reduce((t, x) => { const b = aheadBuy(x.id); return t + (b ? b.p : x.p.buy) * x.qty; }, 0) + (c.runeCost || 0);
+    buyLine = '<div class="line s"><span>Buy the parts<br><span class="xs mut">each one tick above other buyers (prices in What to buy)</span></span><b class="num">' + full(Math.round(buyTot)) + '</b></div>';
+  } else {
+    const b = aheadBuy(id); if (!b) return '';
+    buyTot = paidEach || b.p;
+    buyLine = '<div class="line s"><span>Buy at<br><span class="xs mut">' + (paidEach ? 'you already paid ' + full(Math.round(paidEach)) + ' each' : b.why) + '</span></span><b class="num">' + full(b.p) + '</b></div>';
+  }
+  const prof = (sell.p - Engine.tax(sell.p)) * outQ - buyTot, plain = c ? c.profit : (p.sell - Engine.tax(p.sell)) - (paidEach || p.buy), diff = prof - plain;
+  return '<section class="card sahead"><div class="row"><h2>Stay ahead</h2><span class="tag safe">Fills first</span></div>' + buyLine +
+    '<div class="line s"><span>Sell at<br><span class="xs mut">' + sell.why + '</span></span><b class="num">' + full(sell.p) + '</b></div>' +
+    '<div class="line s" style="border-top:1px solid var(--line);padding-top:6px"><b>Profit' + (outQ > 1 ? ' (x' + full(outQ) + ')' : ' each') + '</b><b class="num ' + (prof >= 0 ? 'g' : 'r') + '">' + FS(prof) + '</b></div>' +
+    '<p class="xs mut" style="margin:0">' + (Math.abs(diff) < 1 ? 'Same profit as the plain prices, but your offers sit at the front of the line.' : diff < 0 ? 'Gives up ' + FS(-diff).replace('+', '') + ' against the plain prices so your offers fill before other flippers\'.' : 'Makes ' + FS(diff) + ' more than the plain prices, because the price is heading up.') +
+    (prof < 0 ? ' <b class="r">Not worth it right now: the gap is too small after tax.</b>' : '') + '</p></section>';
+}
+// item page: put the card right after the sell-price card, and use the stay-ahead prices in What to buy
+const _vItemSimple43 = vItemSimple;
+vItemSimple = function (key) {
+  let h = _vItemSimple43(key);
+  try {
+    const c = key[0] === 'i' ? null : Engine.byKey(key), id = key[0] === 'i' ? +key.slice(1) : c ? c.outs[0].id : +key.slice(1), p = Engine.price(id);
+    if (!p || (c && c.outs.length !== 1)) return h;
+    const held = !c ? posFor([id]) : null, paidEach = held && held.held ? held.cost / held.held : 0;
+    const tiers = c ? sellTiers(id, c.sell - c.tax - c.profit, c.outs[0].qty) : sellTiers(id, paidEach || p.buy, 1);
+    if (!tiers || !tiers.list) return h;
+    const card = aheadCard(id, c, tiers, paidEach), i = h.indexOf('<section class="card stiers">');
+    if (i < 0) return h + card;
+    const j = h.indexOf('</section>', i) + 10; return h.slice(0, j) + card + h.slice(j);
+  } catch (e) { console.error(e); return h; }
+};
+partsCard = function (c) {
+  const parts = c.ins.filter((x) => !x.rune); if (parts.length < 2 && !c.fee) return '';
+  let tot = c.runeCost || 0;
+  const rows = parts.map((x) => { const a = aheadBuy(x.id), each = a ? a.p : x.p.buy; tot += each * x.qty; return '<div class="line s"><span>' + esc(x.label.replace(/ \(buy .*\)$/, '')) + (x.qty > 1 && !/ x[0-9]/.test(x.label) ? ' x' + full(x.qty) : '') + '<br><span class="xs mut">' + full(each) + ' each' + (a && a.rising ? ' · buyers paying more' : '') + '</span></span><span style="text-align:right"><b class="num">' + full(Math.round(each * x.qty)) + '</b><br><span class="xs mut">right away ' + full(Math.round(x.p.high * x.qty)) + '</span></span></div>'; }).join('');
+  return '<section class="card"><h2>What to buy</h2>' + rows + (c.runeCost ? '<div class="line s"><span>Runes / fee</span><span class="num">' + full(Math.round(c.runeCost)) + '</span></div>' : '') +
+    '<div class="line s" style="border-top:1px solid var(--line);padding-top:6px"><b>Total buy offers</b><b class="num">' + full(Math.round(tot)) + '</b></div>' +
+    '<p class="xs mut" style="margin:0">Put each buy offer at the bold price: one tick above other buyers, so yours fills first. The small price buys it right away but costs more.</p></section>';
+};
+
+// ---------- price chart: labels outside the lines, room above and below, one-trade spikes smoothed, range that matches ----------
+histChart = function (pts, step) {
+  const v0 = pts.length > 700 ? pts.filter((_, j) => j % Math.ceil(pts.length / 700) === 0 || j === pts.length - 1) : pts;
+  const guide = step === 'all';
+  // a single odd trade (one person dumping or overpaying) pulls the line far for one point: replace it with its neighbours' middle
+  const clean = (f) => v0.map((x, i) => { const y = x[f]; if (!y || guide) return y; const nb = v0.slice(Math.max(0, i - 2), i + 3).map((z) => z[f]).filter(Boolean).sort((a, b) => a - b); const m = nb[Math.floor(nb.length / 2)]; return Math.abs(y - m) / m > 0.025 ? m : y; });
+  const hi = clean('avgHighPrice'), lo = clean('avgLowPrice'), all = hi.concat(guide ? [] : lo).filter(Boolean);
+  let mn = Math.min(...all), mx = Math.max(...all); const pad = (mx - mn || mx * 0.02 || 1) * 0.1; const yMin = mn - pad, yMax = mx + pad, sp = yMax - yMin;
+  const W = 340, H = 140, t0 = v0[0].timestamp, t1 = v0[v0.length - 1].timestamp, ts = t1 - t0 || 1;
+  const X = (t) => ((t - t0) / ts * W).toFixed(1), Y = (p) => ((1 - (p - yMin) / sp) * H).toFixed(1);
+  const line = (arr) => v0.map((x, i) => arr[i] ? X(x.timestamp) + ',' + Y(arr[i]) : null).filter(Boolean).join(' ');
+  const yl = [yMax - pad, (mn + mx) / 2, yMin + pad];
+  const fmtD = (t) => { const d = new Date(t * 1000); return step === '5m' ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : step === 'all' || step === '24h' ? d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
+  const svg = '<div class="hwrap"><svg class="chart hchart" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Price history chart">' +
+    yl.map((p) => '<line x1="0" x2="' + W + '" y1="' + Y(p) + '" y2="' + Y(p) + '" stroke="#2E261D" stroke-dasharray="3 4" vector-effect="non-scaling-stroke"/>').join('') +
+    (guide ? '' : '<polyline points="' + line(lo) + '" fill="none" stroke="#7CB8FF" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>') +
+    '<polyline points="' + line(hi) + '" fill="none" stroke="#E2B04A" stroke-width="1.8" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>' +
+    '<div class="hy">' + yl.map((p) => '<span>' + F(p) + '</span>').join('') + '</div></div>' +
+    '<div class="hx xs mut"><span>' + fmtD(t0) + '</span><span>' + fmtD(t0 + ts / 2) + '</span><span>' + fmtD(t1) + '</span></div>';
+  // change and range from the same cleaned line you see
+  const mid = v0.map((x, i) => hi[i] && lo[i] && !guide ? (hi[i] + lo[i]) / 2 : hi[i] || lo[i]), idx = mid.map((m, i) => [m, i]).filter((a) => a[0]);
+  const first = idx[0][0], last = idx[idx.length - 1][0], ch = first ? (last - first) / first * 100 : 0;
+  const loI = idx.reduce((a, b) => (b[0] < a[0] ? b : a)), hiI = idx.reduce((a, b) => (b[0] > a[0] ? b : a));
+  const dl = (i) => { const d = new Date(v0[i].timestamp * 1000); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + (step === '5m' || step === '1h' ? ' ' + d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : ' ' + d.getFullYear()); };
+  return svg + '<div style="display:flex;gap:14px;font-size:.75rem" class="soft">' + (guide ? '<span><span class="leg" style="background:var(--gold)"></span>GE guide price (daily)</span>' : '<span><span class="leg" style="background:var(--gold)"></span>Sell price</span><span><span class="leg" style="background:var(--blue)"></span>Buy price</span>') + '</div>' +
+    '<div class="grid2"><div class="cell"><div class="k">Change</div><div class="v m ' + (ch >= 0 ? 'g' : 'r') + '">' + (ch >= 0 ? '+' : '') + ch.toFixed(1) + '%</div><div class="xs mut">' + F(first) + ' → ' + F(last) + '</div></div>' +
+    '<div class="cell"><div class="k">Range</div><div class="v m">' + F(loI[0]) + ' – ' + F(hiI[0]) + '</div><div class="xs mut">low ' + dl(loI[1]) + '<br>high ' + dl(hiI[1]) + '</div></div></div>' +
+    (guide ? '<p class="note" style="margin:0">All time is the official GE guide price, one point per day since ' + new Date(pts[0].timestamp * 1000).getFullYear() + '. It moves slower than real trades.</p>' : '<p class="xs mut" style="margin:0">Middle of buy and sell prices. One-off odd trades are smoothed out.</p>');
+};
