@@ -378,3 +378,6 @@ a.item{-webkit-user-drag:none}
 .fill .g{color:var(--green)}.fill .r{color:var(--red)}
 @keyframes fillin{from{transform:translateY(-120%);opacity:0}to{transform:none;opacity:1}}
 @media (min-width:900px){#fills{top:64px}}
+/* v26: your trade estimate */
+.mytl{padding:7px 10px;border-radius:10px;background:#E2B04A14;border:1px solid #E2B04A55;color:var(--tx)}
+.card.mytrade{border-color:var(--gold)}
