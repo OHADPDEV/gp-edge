@@ -334,7 +334,9 @@ function withRanks(list, rows) {
 }
 function podium(best) {
   const top = best.slice(0, 3); if (top.length < 3) return '';
-  const cell = (x, n) => '<a class="pd p' + n + '" href="#/item/' + x.c.key + '"><span class="medal">' + n + '</span><span class="pn">' + esc(finalName(x.c).replace(/^Combining /, '')) + '</span><span class="num g pp">' + FS(x.p.total) + '</span><span class="xs mut">' + possible(x.c, x.p) + '</span><span class="base">' + n + '</span></a>';
+  const kind = (c) => c.kind === 'flip' ? 'Buy and resell' : c.cat === 'skilling' ? 'Skill and sell' : c.type === 'disassembly' ? 'Buy and split' : 'Make from parts';
+  const from = (c) => c.kind === 'flip' || c.type === 'disassembly' ? '' : '<span class="xs mut pfrom">buy ' + esc(c.ins.filter((y) => !y.rune).map((y) => Engine.name(y.id)).join(' + ')) + '</span>';
+  const cell = (x, n) => '<a class="pd p' + n + '" href="#/item/' + x.c.key + '"><span class="medal">' + n + '</span><span class="pk">' + kind(x.c) + '</span><span class="pn">' + esc(finalName(x.c).replace(/^Combining /, '')) + '</span>' + from(x.c) + '<span class="num g pp">' + FS(x.p.total) + '</span><span class="xs mut">' + possible(x.c, x.p) + '</span><span class="base">' + n + '</span></a>';
   return '<section class="card" aria-label="Top 3 right now"><div class="row"><h2>Top 3 right now</h2><span class="xs mut">updates with live prices</span></div><div class="podium">' + cell(top[1], 2) + cell(top[0], 1) + cell(top[2], 3) + '</div></section>';
 }
 function noTopicCard(what) {
@@ -492,9 +494,10 @@ function posFor(ids) {
   if (!offers.length && !hold.length && !rz.length) return null;
   let held = 0, cost = 0, val = 0, inst = 0;
   const rows = hold.map((x) => {
-    const p = Engine.price(x.k), each = p ? p.sell - Engine.tax(p.sell) : x.c, now = p ? p.low - Engine.tax(p.low) : x.c;
+    // what you hold is valued at today's real offer price (not the safer pick price) after tax
+    const p = Engine.price(x.k), ps = p ? (p.rawSell || p.sell) : 0, each = p ? ps - Engine.tax(ps) : x.c, now = p ? p.low - Engine.tax(p.low) : x.c;
     held += x.q; cost += x.q * x.c; val += x.q * each; inst += x.q * now;
-    return { n: x.n, q: x.q, c: x.c, sell: p ? p.sell : null, each, gain: x.q * (each - x.c), now: x.q * (now - x.c) };
+    return { n: x.n, q: x.q, c: x.c, sell: p ? ps : null, each, gain: x.q * (each - x.c), now: x.q * (now - x.c) };
   });
   return { offers, rows, held, cost, unreal: val - cost, unrealNow: inst - cost, real: rz.reduce((a, r) => a + r[1], 0), rz };
 }
