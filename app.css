@@ -413,3 +413,14 @@ a.item{-webkit-user-drag:none}
 .sadv{align-self:center;margin:6px auto 0;display:block}
 body.simple #view{max-width:720px;margin-left:auto;margin-right:auto;width:100%}
 body.simple #view .cols{display:flex;flex-direction:column}
+/* v31: sell tiers, market mood */
+.stiers{gap:4px}
+.stier{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 10px;border-radius:10px;border:1px solid var(--line2)}
+.stier.rec{border-color:var(--gold);background:#E2B04A10}
+.smood{display:flex;gap:11px;align-items:flex-start;padding:11px 13px;border-radius:12px;border:1px solid var(--line)}
+.smood-dot{width:11px;height:11px;border-radius:50%;margin-top:5px;flex:none}
+.smood.hot{background:#173322;border-color:#2F6B45}.smood.hot .smood-dot{background:var(--green);box-shadow:0 0 10px var(--green)}
+.smood.ok{background:#2A2315;border-color:#5A4A26}.smood.ok .smood-dot{background:var(--gold)}
+.smood.cold{background:#16202C;border-color:#2E4A66}.smood.cold .smood-dot{background:var(--blue)}
+.stier>div:first-child{flex:1;min-width:0}.stier>div:last-child{flex:none}
+.stier .sr-s{white-space:normal}

@@ -49,6 +49,7 @@ const _vNowFull = vNow;
 function vNowSimple() {
   const s = stats(UI.period > 3 ? 0 : UI.period), m = money(), st = Sync.cached();
   let h = '<div class="top"><div class="brand"><img class="logo" src="icons/logo-coin.png" alt=""><div><h1>Coffer</h1>' + liveLine() + '</div></div><div class="tr">' + wrench() + '</div></div>';
+  h += moodBanner();
   // the big number
   h += '<section class="shero" aria-label="Your profit"><div class="xs mut">' + ['Profit today', 'Profit this week', 'Profit this month', 'Profit this year'][UI.period > 3 ? 0 : UI.period] + '</div>' +
     '<div class="sbig ' + (s && s.p < 0 ? 'r' : 'g') + '">' + (s ? FS(s.p) : '–') + '</div>' +
@@ -87,6 +88,71 @@ function vDiscover() {
   return h;
 }
 
+// ---------- v31: sell prices for fast, medium and patient selling ----------
+// From the last 24 hours of real sales (hourly), not one flat average. Fast = where it sells right now,
+// medium = reached in about 4 hours of 10 (sells in 1-3 hours), patient = about 1 hour of 7 (overnight). When the price is
+// climbing (last 6 hours above the day's middle) the targets follow the climb.
+function sellTiers(id, baseCost, outQty) {
+  const p = Engine.price(id), H = hist7(id); if (!p) return null;
+  if (!H) return { loading: true };
+  const hi = H.hi, now = Date.now() / 1000, last = (h) => hi.filter((x) => now - x.t <= h * 3600);
+  const r3 = last(3), r6 = last(6), med24 = pctl(hi, 0.5) || p.sell, med6 = pctl(r6, 0.5) || med24;
+  const rising = med6 > med24 * 1.01;
+  let fast = Math.min(p.high, Math.max(p.sell, pctl(r3, 0.5) || p.avgHigh || p.sell));
+  const W = rising && r6.length >= 4 ? r6 : hi;   // climbing: judge by the last 6 hours, else the whole day
+  let mid = Math.max(fast, pctl(W, 0.6) || fast), slow = Math.max(mid, pctl(W, 0.85) || mid);
+  const q = outQty || 1, prof = (T0) => (T0 - Engine.tax(T0)) * q - baseCost;
+  const wait = (T0) => { const ch = shareOf(W, (x) => x.p >= T0); return { ch, txt: ch >= 0.5 ? 'minutes' : ch > 0 ? '~' + T(Math.min(1440, 60 / ch)) : 'not reached today' }; };
+  const tier = (k, l, T0) => Object.assign({ k, l, p: Math.round(T0), pr: prof(Math.round(T0)) }, wait(T0));
+  const fastT = tier('fast', 'Fast', fast); fastT.txt = 'minutes';
+  return { rising, list: [fastT, tier('mid', 'Medium', mid), tier('slow', 'Patient', slow)].filter((t, i, a) => i === 0 || t.p > a[i - 1].p) };
+}
+function tiersCard(st, note) {
+  if (!st) return '';
+  if (st.loading) return '<section class="card"><h2>Sell prices</h2><p class="s mut" style="margin:0">Checking the last 24 hours of sales…</p></section>';
+  return '<section class="card stiers"><div class="row"><h2>Sell prices</h2>' + (st.rising ? '<span class="tag safe">Price climbing</span>' : '') + '</div>' +
+    st.list.map((t) => '<div class="stier' + (t.k === 'mid' ? ' rec' : '') + '"><div><div class="sr-t">' + t.l + (t.k === 'mid' ? ' <span class="sbadge">Recommended</span>' : '') + '</div><div class="sr-s">Sells in ' + t.txt + (t.k !== 'fast' && t.ch > 0 ? ' · reached in ' + Math.round(t.ch * 100) + '% of ' + (st.rising ? 'the last 6 hours' : 'today\'s hours') : '') + '</div></div>' +
+      '<div style="text-align:right"><div class="num" style="font-weight:700">' + full(t.p) + '</div><div class="xs ' + (t.pr >= 0 ? 'g' : 'r') + '">' + FS(t.pr) + ' profit</div></div></div>').join('') +
+    '<p class="xs mut" style="margin:0">' + (note || 'From today\'s real sales, after GE tax.') + '</p></section>';
+}
+// what to buy for a combo: every part with the price to put your buy offer at
+function partsCard(c) {
+  const parts = c.ins.filter((x) => !x.rune); if (parts.length < 2 && !c.fee) return '';
+  return '<section class="card"><h2>What to buy</h2>' + parts.map((x) => '<div class="line s"><span>' + esc(x.label) + (x.qty > 1 && !/ x[0-9]/.test(x.label) ? ' x' + full(x.qty) : '') + '</span><span style="text-align:right"><b class="num">' + full(Math.round(x.p.buy * x.qty)) + '</b><br><span class="xs mut">right away ' + full(Math.round(x.p.high * x.qty)) + '</span></span></div>').join('') +
+    (c.runeCost ? '<div class="line s"><span>Runes / fee</span><span class="num">' + full(Math.round(c.runeCost)) + '</span></div>' : '') +
+    '<div class="line s" style="border-top:1px solid var(--line);padding-top:6px"><b>Total buy offers</b><b class="num">' + full(Math.round(c.cost)) + '</b></div>' +
+    '<p class="xs mut" style="margin:0">Put each buy offer at the bold price. The small price buys it right away but costs more.</p></section>';
+}
+
+// ---------- v31: market mood for the Home banner ----------
+// Hot / OK / cold from three things: how much the big items trade this hour against their 24-hour
+// normal, how many safe picks there are against what this phone usually sees, and the hours that
+// have worked for Ohad (5pm to 11pm did best in his history).
+let MOOD = { at: 0 };
+function marketMood() {
+  if (Date.now() - MOOD.at < 60000 && MOOD.v) return MOOD.v;
+  let now = 0, norm = 0, items = 0;
+  for (const k in Engine.st.latest) {
+    const p = Engine.price(+k); if (!p || p.sell < 1e5 || !p.v24h) continue;
+    now += p.v1h * p.sell; norm += p.v24h * p.sell; items++;
+  }
+  const vr = norm ? now / norm : 1, safe = bestMoves(), n = safe.length, gp = safe.slice(0, 10).reduce((a, x) => a + Math.max(0, x.p.total), 0);
+  let hist = []; try { hist = JSON.parse(localStorage.getItem('gpe-mood') || '[]'); } catch (e) { hist = []; }
+  const t = Date.now(); if (!hist.length || t - hist[hist.length - 1].t > 30 * 60000) { hist.push({ t, n, gp, vr }); hist = hist.filter((x) => t - x.t < 7 * 864e5); try { localStorage.setItem('gpe-mood', JSON.stringify(hist)); } catch (e) { } }
+  const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+  const baseN = hist.length >= 6 ? med(hist.map((x) => x.n)) : 0, baseGp = hist.length >= 6 ? med(hist.map((x) => x.gp)) : 0;
+  const hr = new Date().getHours(), goodHour = hr >= 17 && hr <= 23;
+  let score = (vr - 1) * 4 + (baseN ? (n / baseN - 1) * 2 : 0) + (baseGp ? (gp / baseGp - 1) : 0) + (goodHour ? 0.3 : -0.2) + (n < 3 ? -1 : 0);
+  const kind = score >= 0.6 ? 'hot' : score <= -0.6 ? 'cold' : 'ok';
+  const pct = Math.round((vr - 1) * 100);
+  const why = [(pct >= 0 ? 'Trading ' + pct + '% above' : 'Trading ' + -pct + '% below') + ' a normal hour', n + ' safe pick' + (n === 1 ? '' : 's') + (baseN ? ' (usually ' + baseN + ')' : ''), goodHour ? 'your best hours (5pm to 11pm)' : 'outside your best hours (5pm to 11pm)'];
+  MOOD = { at: Date.now(), v: { kind, vr, n, why, title: { hot: 'Hot time to trade', ok: 'OK time to trade', cold: 'Cold time to trade' }[kind], sub: { hot: 'Good volume and good profit. Offers fill fast.', ok: 'An average market. Stick to combos that finish within an hour.', cold: 'Slow and patchy. Offers take long; trade less or wait.' }[kind] } };
+  return MOOD.v;
+}
+function moodBanner() {
+  const m = marketMood();
+  return '<section class="smood ' + m.kind + '" aria-label="Market right now"><div class="smood-dot"></div><div><div class="sr-t">' + m.title + '</div><div class="xs">' + m.sub + '</div><div class="xs mut" style="margin-top:3px">' + esc(m.why.join(' · ')) + '</div></div></section>';
+}
 // ---------- item page ----------
 const _vItemFull = vItem;
 function vItemSimple(key) {
@@ -95,12 +161,18 @@ function vItemSimple(key) {
   let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">' + (p ? 'Prices ' + ago(p.fresh) : '') + '</span>' +
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
   h += '<div class="stitle"><h1>' + esc(c ? shortName(c) : Engine.name(id)) + '</h1><div class="s mut">' + (c ? esc(howTo(c)) : 'Plain item') + '</div></div>';
-  if (c) h += '<div class="sbig ' + (c.profit >= 0 ? 'g' : 'r') + '">' + FS(c.profit) + '</div><div class="s mut" style="margin-top:-6px">profit each, after tax · about ' + T(c.t1) + ' to fill</div>';
-  else if (p) h += '<div class="sbig">' + full(p.sell) + '</div><div class="s mut" style="margin-top:-6px">sell price · ' + F(p.vol) + ' trades an hour</div>';
+  // v31: price the sale from today's real sales (fast / medium / patient), not one flat average
+  const held = !c && p ? posFor([id]) : null, paidEach = held && held.held ? held.cost / held.held : 0;
+  const tiers = !p ? null : c ? (c.outs.length === 1 ? sellTiers(id, c.sell - c.tax - c.profit, c.outs[0].qty) : null) : sellTiers(id, paidEach || p.buy, 1);
+  const rec = tiers && tiers.list ? (tiers.list.find((t) => t.k === 'mid') || tiers.list[0]) : null;
+  if (c) h += '<div class="sbig ' + ((rec ? rec.pr : c.profit) >= 0 ? 'g' : 'r') + '">' + FS(rec ? rec.pr : c.profit) + '</div><div class="s mut" style="margin-top:-6px">' + (rec ? 'profit each if you sell at ' + full(rec.p) + ' (sells in ' + rec.txt + ')' : 'profit each, after tax · about ' + T(c.t1) + ' to fill') + '</div>';
+  else if (p) h += '<div class="sbig">' + full(rec ? rec.p : p.sell) + '</div><div class="s mut" style="margin-top:-6px">' + (rec ? 'recommended sell price (sells in ' + rec.txt + ')' : 'sell price') + ' · ' + F(p.vol) + ' trades an hour</div>';
   h += histCard(id);
   if (p) {
-    const buy = c ? c.cost : p.buy, sell = c ? c.sell : p.sell;
+    const buy = c ? c.cost : p.buy, sell = rec ? rec.p : c ? c.sell : p.sell;
     h += '<div class="grid3 sstats"><div><div class="xs mut">Buy at</div><div class="num">' + full(buy) + '</div></div><div><div class="xs mut">Sell at</div><div class="num">' + full(sell) + '</div></div><div><div class="xs mut">Time</div><div class="num">' + (c ? '~' + T(c.t1) : F(p.vol) + '/h') + '</div></div></div>';
+    if (c) h += partsCard(c);
+    h += tiersCard(tiers, c ? 'Profit counts every part at its buy-offer price, after GE tax.' : paidEach ? 'Profit counts what you paid (' + full(Math.round(paidEach)) + ' each), after GE tax.' : 'Profit if you buy at ' + full(p.buy) + ', after GE tax.');
     // when to sell, from where the price sits today
     const z = pos24(id, p.high || p.sell);
     const zt = !z ? '' : z.pos >= 0.7 ? '<span class="g">Good time to sell:</span> the price is near the top of today\'s range.' : z.pos < 0.4 ? '<span class="r">Low right now:</span> the price is near the bottom of today\'s range. If you hold it, wait to sell.' : 'The price is in the middle of today\'s range.';
