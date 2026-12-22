@@ -1607,16 +1607,17 @@ function alertsCard(small) {
   return '<section class="card salert"><div class="row"><h2>Phone alerts</h2><span class="tag ' + (st === 'on' ? 'ok' : '') + '">' + (st === 'on' ? 'On' : 'Off') + '</span></div><p class="s" style="margin:0 0 8px">' + txt + '</p>' + (btns ? '<div class="salert-b">' + btns + '</div>' : '') + '</section>';
 }
 const sendBox = (t) => Sync.sendSupport(S.topic, t, '#/settings', APP_V);
+const pushLog = (m) => { try { sendBox('COFFER-PUSHLOG ' + (isIOS() ? 'iPhone' : 'PC') + ' ' + APP_V + ' app=' + isApp() + ' ' + m).catch(() => {}); } catch (e) { /* offline */ } };   /* v53: tell the PC why alerts did not turn on */
 Object.assign(ACT, {
   pushon: async () => {
     try {
-      const perm = await Notification.requestPermission(); if (perm !== 'granted') { toast('Alerts not allowed. You can allow them later in your phone settings.'); render(); return; }
+      const perm = await Notification.requestPermission(); if (perm !== 'granted') { pushLog('permission=' + perm); toast('Alerts not allowed. You can allow them later in your phone settings.'); render(); return; }
       const reg = await navigator.serviceWorker.ready;
       let sub = await reg.pushManager.getSubscription();
       if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(PUSHKEY) });
       await sendBox('COFFER-SUB ' + JSON.stringify(Object.assign(sub.toJSON(), { dev: isIOS() ? 'iPhone' : 'PC' })));
       UI.pushSub = true; toast('Alerts on. Your PC sends a test alert in a few seconds.'); render();
-    } catch (e) { console.error(e); toast('Could not turn alerts on: ' + (e && e.message ? e.message : e)); }
+    } catch (e) { console.error(e); pushLog('error: ' + (e && e.name ? e.name + ' ' : '') + (e && e.message ? e.message : e)); toast('Could not turn alerts on: ' + (e && e.message ? e.message : e)); }
   },
   pushoff: async () => {
     try { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (sub) { await sendBox('COFFER-UNSUB ' + sub.endpoint); await sub.unsubscribe(); } UI.pushSub = false; toast('Alerts off for this device.'); render(); }
@@ -1659,9 +1660,18 @@ function showHot(force) {
     (moved ? '<p class="hotm-warn">The price moved since your PC checked. Open it and check before you buy.</p>' : '<p class="hotm-note">Your PC found this, checked it twice and it is still live. Good for about ' + left + ' more min.</p>') +
     '<div class="hotm-b"><button class="btn" data-hot="open">Open it</button><button class="btn ghost" data-hot="no">Not now</button></div></div>';
   el.addEventListener('click', (e) => { const b = e.target.closest('[data-hot]'); if (b) hotClose(b.dataset.hot === 'open'); else if (e.target === el) hotClose(false); });
-  document.body.appendChild(el); try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) { /* no vibration */ }
+  document.body.appendChild(el); try { if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([120, 60, 120]); } catch (e) { /* no vibration */ }
   const b = el.querySelector('[data-hot="open"]'); if (b) b.focus();
 }
 Sync.onHot = () => showHot();
 const _render52 = render;
 render = function () { _render52(); try { showHot(); } catch (e) { console.error(e); } };
+
+// ======================= v53: alerts card shows its state and version, and tells the PC when alerts cannot turn on =======================
+let pushNoted = '';
+const _alertsCard53 = alertsCard;
+alertsCard = function (small) {
+  const h = _alertsCard53(small); if (!h) return h; const st = pushState();
+  if (!small && st !== 'on' && st !== 'off' && pushNoted !== st) { pushNoted = st; pushLog('state=' + st + ' perm=' + (typeof Notification === 'undefined' ? 'none' : Notification.permission)); }
+  return h.replace(/<\/section>$/, '<p class="s" style="margin:8px 0 0;opacity:.6">Coffer ' + APP_V.replace('gpe-', '') + ' · ' + st + '</p></section>');
+};
