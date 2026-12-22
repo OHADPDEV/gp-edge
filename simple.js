@@ -119,7 +119,7 @@ function sellTiers(id, baseCost, outQty) {
   const p = Engine.price(id); if (!p) return null;
   const H5 = hist5(id), H = hist7(id);
   if (!H5 && !H) return { loading: true };
-  const q = outQty || 1, prof = (T0) => (T0 - Engine.tax(T0)) * q - baseCost;
+  const q = outQty || 1, prof = (T0) => (T0 - Engine.tax(T0, id)) * q - baseCost;
   const fast = Math.round(p.sell), dump = Math.round(p.low);
   const pts = H5 && H5.length >= 6 ? H5 : (H ? H.hi : []);
   const t90 = trendOf(pts, 90), t30 = trendOf(pts, 30), now = Date.now() / 1000;
@@ -1023,7 +1023,7 @@ vItemSimple = function (key) {
   try {
     const c = key[0] === 'i' ? null : Engine.byKey(key), id = key[0] === 'i' ? +key.slice(1) : c ? c.outs[0].id : +key.slice(1), l = limFor(c, c ? 0 : id);
     if (l) h = h.replace(' buy limit / 4h</span>', ' buy limit / 4h</span>' + limTag(l, c && c.ins.length > 1 ? Engine.name(l.id) + ': ' : ''));
-    if (!c && isOvernight(id)) h = h.replace('<div class="shrs">', '<div class="stip"><b>Overnight buy.</b> You have held this for over 4 hours, so it counts as its own trade for this one item, not part of a combo. Sell it on its own or start the combo when it pays.</div><div class="shrs">');
+    if (!c && isOvernight(id)) h = h.replace('<div class="shrs">', '<div class="stip"><b>Overnight buy.</b> This buy is bigger than the 4-hour buy limit, so it fills over several limit windows. It counts as its own trade for this one item, not as part of a combo.</div><div class="shrs">');
   } catch (e) { console.error(e); }
   return h;
 };
@@ -1080,3 +1080,198 @@ function partsUseCard() {
 ACT.partsAll = () => { UI.partsAll = !UI.partsAll; render(); };
 const _vTradesSimple46 = vTradesSimple;
 vTradesSimple = function () { const h = _vTradesSimple46(), i = h.indexOf('<section class="card"><h2>History</h2>'); return i < 0 ? h + partsUseCard() : h.slice(0, i) + partsUseCard() + h.slice(i); };
+
+// ======================= v47: flip or combine, Home search, and six accuracy checks (our own code) =======================
+// Ideas from studying how another open-source flipping tool works, rewritten from scratch for Coffer:
+// tax-free items (engine.js), how old each price is, is my offer still competitive, stalled offers (the watcher pushes),
+// the exact 4-hour buy-limit window, and price checks (1 item bought or sold at the instant price = the true price now).
+
+// --- Overnight, as Ohad defined it: a buy bigger than the 4-hour buy limit (it fills over several limit windows) ---
+isOvernight = function (id) {
+  const st = Sync.cached(); if (!st) return false; const lim = Engine.limit(id); if (!lim) return false;
+  const o = (st.open || []).find((x) => x.it === id && x.s === 'b');
+  if (o && o.q > lim) return true;
+  const h = (st.hold || []).find((x) => x.k === id);
+  return !!(h && h.q > lim);
+};
+
+// --- price checks from the watcher: [id, 'b' or 's', price, time] ---
+function ckOf(id) {
+  const st = Sync.cachedAll(), out = {}; const now = Date.now() / 1000;
+  for (const c of (st && st.ck) || []) if (c[0] === id && now - c[3] < 600) out[c[1]] = { p: c[2], t: c[3] };
+  return out;
+}
+// the instant prices right now: the wiki's, or your own price check when it is newer
+function liveSides(id) {
+  const l = Engine.st.latest && Engine.st.latest[id]; if (!l) return null;
+  const ck = ckOf(id), r = { high: l.high, low: l.low, ht: l.highTime || 0, lt: l.lowTime || 0, chk: false };
+  if (ck.b && ck.b.t > r.ht) { r.high = ck.b.p; r.ht = ck.b.t; r.chk = true; }
+  if (ck.s && ck.s.t > r.lt) { r.low = ck.s.p; r.lt = ck.s.t; r.chk = true; }
+  return r;
+}
+const ageMin = (t) => (t ? Math.max(0, Math.round((Date.now() / 1000 - t) / 60)) : 9999);
+
+// --- stay-ahead prices: use a fresher price check, and don't lean on a side that has not traded for 30+ minutes ---
+const _aheadBuy47 = aheadBuy;
+aheadBuy = function (id) {
+  const r = _aheadBuy47(id), s = liveSides(id); if (!r || !s) return r;
+  if (s.chk && s.low) { const b = s.low + r.tick, cap = (s.high || b) - r.tick; r.p = Math.round(Math.max(s.low, Math.min(b, cap))); r.why = 'from your price check ' + T(Math.max(1, ageMin(s.lt))) + ' ago: one tick above it'; r.base = s.low; return r; }
+  if (ageMin(s.lt) >= 30 && r.p > r.base + r.tick) { r.p = Math.round(r.base + r.tick); r.why = 'nobody bought it for ' + T(ageMin(s.lt)) + ', so no lean: one tick above the last buy'; r.old = true; }
+  return r;
+};
+const _aheadSell47 = aheadSell;
+aheadSell = function (id, tiers) {
+  const r = _aheadSell47(id, tiers), s = liveSides(id); if (!r || !s) return r;
+  if (s.chk && s.high) { r.p = Math.round(s.high - r.tick); r.why = 'from your price check ' + T(Math.max(1, ageMin(s.ht))) + ' ago: one tick under it'; return r; }
+  if (ageMin(s.ht) >= 30 && s.high) { const plain = Math.round(Math.max(s.high - r.tick, (Engine.price(id) || {}).sell || 0)); if (r.p > plain) { r.p = plain; r.why = 'nobody sold it for ' + T(ageMin(s.ht)) + ', so no lean: one tick under the last sale'; r.old = true; } }
+  return r;
+};
+
+// --- how old the prices are: a slow item's "price" can be an hour old ---
+function ageTip(id) {
+  const s = liveSides(id); if (!s) return '';
+  const a = ageMin(s.ht), b = ageMin(s.lt); if (Math.max(a, b) < 15) return '';
+  return '<div class="stip sold"><b>Old prices.</b> Last instant buy ' + (a >= 9999 ? 'unknown' : T(a) + ' ago') + ', last instant sell ' + (b >= 9999 ? 'unknown' : T(b) + ' ago') + '. The real price may have moved: a price check (buy 1, then sell 1 at once) shows it now.</div>';
+}
+
+// --- is my offer still competitive? ---
+function offerCheck(o) {
+  const s = liveSides(o.it); if (!s || !s.high || !s.low) return null;
+  const tick = tickOf(s.low), stall = ageMin(o.f || o.t), left = o.q - (o.g || 0);
+  let cls, txt, fix = '';
+  if (o.s === 'b') {
+    if (o.p >= s.high) { cls = 'ok'; txt = 'ahead of sellers'; fix = 'fills now; you may be paying more than needed'; }
+    else if (o.p >= s.low) { cls = 'in'; txt = 'in range'; fix = 'sellers ask ' + full(s.high); }
+    else { cls = 'out'; txt = 'below other buyers'; fix = 'raise to at least ' + full(s.low + tick); }
+  } else {
+    if (o.p <= s.low) { cls = 'ok'; txt = 'under buyers'; fix = 'sells now; you may be selling too cheap'; }
+    else if (o.p <= s.high) { cls = 'in'; txt = 'in range'; fix = 'buyers pay ' + full(s.low); }
+    else { cls = 'out'; txt = 'above other sellers'; fix = 'lower to at most ' + full(s.high - tick); }
+  }
+  return { cls, txt, fix, stall: left > 0 && stall >= 15 && stall < 9999 ? stall : 0 };
+}
+function offerTags(id) {
+  const st = Sync.cached(); if (!st) return '';
+  return (st.open || []).filter((o) => o.it === id).map((o) => { const k = offerCheck(o); if (!k) return ''; return '<span class="soff ' + k.cls + '">' + (o.s === 'b' ? 'Buy' : 'Sell') + ' ' + k.txt + (k.stall ? ' · no fill ' + T(k.stall) : '') + '</span>'; }).join('');
+}
+function offerCard(id) {
+  const st = Sync.cached(); if (!st) return '';
+  const os = (st.open || []).filter((o) => o.it === id); if (!os.length) return '';
+  return '<section class="card soffc"><h2>Your offers right now</h2>' + os.map((o) => {
+    const k = offerCheck(o); if (!k) return '';
+    return '<div class="soff-r"><div><b class="tid">O' + o.i + '</b> ' + (o.s === 'b' ? 'Buy' : 'Sell') + ' ' + F(o.q) + ' at <b class="num">' + full(o.p) + '</b>' + (o.g ? ' · ' + F(o.g) + ' done' : '') + '</div>' +
+      '<div class="s"><span class="soff ' + k.cls + '">' + k.txt + '</span> ' + esc(k.fix) + (k.stall ? '. <span class="r">No fill for ' + T(k.stall) + '.</span>' : '') + '</div></div>';
+  }).join('') + '<p class="xs mut" style="margin:0">Green = beats the market, blue = in the normal range, red = other offers go first.</p></section>';
+}
+
+// --- exact buy-limit window: it starts at the first buy after the last window ran out and lasts 4 hours ---
+function limWindow(id, acct) {
+  const st = Sync.cachedAll(), now = Date.now() / 1000;
+  const fills = ((st && st.buys) || []).filter((b) => b.it === id && acOf(b) === acct).sort((a, b) => a.t - b.t);
+  let w0 = 0, used = 0;
+  for (const b of fills) { if (!w0 || b.t >= w0 + 14400) { w0 = b.t; used = 0; } used += b.q; }
+  return w0 && now < w0 + 14400 ? { q: used, t0: w0 } : null;
+}
+limInfo = function (id) {
+  const lim = Engine.limit(id); if (!lim) return null;
+  const w = limWindow(id, acTrader()); if (!w) return { lim, q: 0, left: 0 };
+  return { lim, q: w.q, left: Math.max(1, Math.round((w.t0 + 14400 - Date.now() / 1000) / 60)) };
+};
+
+// --- flip or combine: what this item makes, priced with what you paid and live prices for the other parts ---
+const USE47 = { at: -1, m: {}, all: [] };
+function usesOf(id) {
+  const at = (Engine.st.at && Engine.st.at.latest) || 0, sAt = (Sync.cached() || {}).at || 0;
+  if (USE47.at !== at || USE47.sAt !== sAt) { USE47.at = at; USE47.sAt = sAt; USE47.m = {}; USE47.all = Engine.allRecipes(true).filter((c) => c.kind === 'recipe' && !c.ammo); }
+  if (USE47.m[id]) return USE47.m[id];
+  const p = Engine.price(id), pz = posFor([id]), paid = pz && pz.held ? pz.cost / pz.held : 0, each = paid || (p ? p.buy : 0);
+  /* every sale priced the same way as the Stay ahead card: one tick under the other sellers, never under the usual sell price */
+  const sp = (x) => { const a = aheadSell(x, null); return a ? a.p : (Engine.price(x) || {}).sell || 0; };
+  const sell1 = p ? sp(id) : 0, flip = p ? sell1 - Engine.tax(sell1, id) - each : null, list = [];
+  for (const c of USE47.all) {
+    const part = c.ins.find((x) => x.id === id && !x.rune); if (!part || c.outs.some((o) => o.id === id)) continue;
+    let sell = 0, tx = 0; for (const o of c.outs) { const v = sp(o.id); sell += v * o.qty; tx += Engine.tax(v, o.id) * o.qty; }
+    const others = c.cost - part.cost, profit = sell - tx - others - each * part.qty;
+    list.push({ c, part, profit, others, sell, gain: profit - (flip || 0) * part.qty, need: c.ins.filter((x) => x !== part && !x.rune) });
+  }
+  list.sort((a, b) => b.profit - a.profit);
+  return (USE47.m[id] = { list, flip, sell1, each, paid, held: pz ? pz.held : 0 });
+}
+function useCard(id) {
+  const u = usesOf(id); if (!u.list.length) return '';
+  /* the flip row uses the exact Stay ahead sell price of this page (it can lean up when the price is climbing) */
+  const tiers = sellTiers(id, u.each, 1), as = aheadSell(id, tiers), s1 = as ? as.p : u.sell1, flip = u.flip == null ? null : s1 - Engine.tax(s1, id) - u.each;
+  const best = u.list[0], flipBetter = flip != null && flip * best.part.qty >= best.profit;
+  const row = (title, sub, v, on) => '<div class="suse-r' + (on ? ' on' : '') + '"><div><div class="sr-t">' + title + '</div><div class="xs mut">' + sub + '</div></div><span class="pill ' + pillCls(v) + '">' + FS(v) + '</span></div>';
+  let h = '<section class="card suse"><div class="row"><h2>Flip or combine?</h2><span class="xs mut">' + (u.paid ? 'you paid ' + F(u.paid) + ' each' : 'at the buy price ' + F(u.each)) + '</span></div>';
+  if (flip != null) h += row('Flip it', 'sell at ' + full(s1) + ', after tax', flip, flipBetter);
+  u.list.slice(0, 3).forEach((x, i) => {
+    const qty = x.part.qty !== 1 ? F(x.part.qty) + ' x ' : '';
+    h += '<a class="suse-a" href="#/item/' + x.c.key + '">' + row('Make ' + esc(shortName(x.c)), 'uses ' + qty + esc(Engine.name(id)) + (x.need.length ? ' + buy ' + x.need.map((n) => esc(n.label) + ' at ' + F(n.unit)).join(', ') : '') + ' · sell at ' + F(x.sell), x.profit, i === 0 && !flipBetter) + '</a>';
+  });
+  h += '<p class="xs mut" style="margin:0">' + (flipBetter ? 'Flipping pays more right now.' : 'Combining pays ' + F(best.profit - (flip || 0) * best.part.qty) + ' more than flipping ' + (best.part.qty !== 1 ? F(best.part.qty) + ' of them' : 'it') + ', at live prices for the other parts.') + '</p></section>';
+  return h;
+}
+
+// --- item page: flip-or-combine card, old-price note, offer check ---
+const _vItemSimple47 = vItemSimple;
+vItemSimple = function (key) {
+  let h = _vItemSimple47(key);
+  try {
+    const c = key[0] === 'i' ? null : Engine.byKey(key), id = key[0] === 'r' ? (c ? c.outs[0].id : 0) : +key.slice(1);
+    if (key[0] !== 'r') {
+      const card = useCard(id);
+      if (card) { const i0 = h.indexOf('<section class="card sacct">'), i1 = h.indexOf('<section class="card sahead">'), i = i0 >= 0 ? i0 : i1; h = i < 0 ? h.replace('<div class="btns">', card + '<div class="btns">') : h.slice(0, i) + card + h.slice(i); }
+      const oc = offerCard(id); if (oc) h = h.replace('<div class="btns">', oc + '<div class="btns">');
+    }
+    const at = ageTip(id); if (at) h = h.replace('<div class="shrs">', at + '<div class="shrs">');
+  } catch (e) { console.error(e); }
+  return h;
+};
+
+// --- list rows (Discover, positions): combine option and offer check ---
+const _sRow47 = sRow;
+sRow = function (o) {
+  let h = _sRow47(o);
+  if (!o.href || !/^#\/item\/[if]\d+$/.test(o.href)) return h;
+  try {
+    const id = +o.href.slice(8), u = usesOf(id), best = u.list[0];
+    const extra = [];
+    if (best && best.profit > 0 && (u.flip == null || best.profit > u.flip * best.part.qty)) extra.push('<span class="suse-t">Combine into ' + esc(shortName(best.c)) + ': <b class="g">' + FS(best.profit) + '</b></span>');
+    const ot = offerTags(id); if (ot) extra.push(ot);
+    if (extra.length) h = h.replace('<div class="sr-s">', '<div class="sr-lim">' + extra.join(' ') + '</div><div class="sr-s">');
+  } catch (e) { console.error(e); }
+  return h;
+};
+
+// --- Home: search any item ---
+const _vNowSimple47 = vNowSimple;
+vNowSimple = function () {
+  const h = _vNowSimple47(), i = h.indexOf('<section class="shero"');
+  return i < 0 ? h : h.slice(0, i) + searchBar() + h.slice(i);
+};
+const _render47 = render;
+render = function () { _render47(); if (UI.route === 'now' && UI.q && S.simple) showSug(); };
+
+// --- your record leaves out margin checks (1 bought and 1 sold at once, to read the price) ---
+const CHK47 = new Set(JSON.parse(localStorage.getItem('gpe-chk') || '[]'));
+function chkSeen() {
+  const st = Sync.cachedAll(); let add = false;
+  for (const r of (st && st.recent) || []) if (r.k) { const k = (idByName(r.n) || 0) + '|' + r.t; if (!CHK47.has(k)) { CHK47.add(k); add = true; } }
+  if (add) localStorage.setItem('gpe-chk', JSON.stringify([...CHK47].slice(-200)));
+}
+const _allTx47 = allTx;
+allTx = function () { chkSeen(); return _allTx47(); };
+const _recordCard47 = recordCard;
+recordCard = function () {
+  const _a = allTx; allTx = function () { return _a().filter((x) => !(x.s === 's' && CHK47.has(x.id + '|' + x.t))); };
+  try { return _recordCard47(); } finally { allTx = _a; }
+};
+// --- search: items you hold or have offers on first, then the busiest items (not the shortest names) ---
+showSug = function () {
+  const box = $('#sug'); if (!box) return;
+  const st = Sync.cached() || {}, mine = new Set([...(st.hold || []).map((x) => x.k), ...(st.open || []).map((o) => o.it)]);
+  const res = Engine.search(UI.q, 60).map((r) => { const p = Engine.price(r.id); return Object.assign({ mine: mine.has(r.id), vol: p ? p.vol * Math.max(1, p.sell || 1) : 0, sell: p ? p.sell : 0 }, r); })
+    .sort((a, b) => (b.mine - a.mine) || (b.vol - a.vol)).slice(0, 8);
+  box.innerHTML = res.length ? '<div class="sug">' + res.map((r) => '<button data-act="goItem" data-id="' + r.id + '">' + esc(r.name) + (r.mine ? ' <span class="sbadge">yours</span>' : '') + (r.sell ? ' <span class="xs mut">' + F(r.sell) + '</span>' : '') + '</button>').join('') + '</div>' : (UI.q.length >= 2 ? '<p class="note">No item found.</p>' : '');
+};

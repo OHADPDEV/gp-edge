@@ -502,3 +502,15 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .sp-n small { font-size: .7rem; color: var(--mut); line-height: 1.3; margin-top: 2px; }
 .gold { color: var(--gold); }
 .sr-lim { margin: 2px 0 1px; } .sr-lim .slim { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+/* v47: flip or combine, offer check, old prices */
+.suse .suse-r { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line, rgba(255,255,255,.08)); margin: 6px 0; }
+.suse .suse-r.on { border-color: var(--gold, #d4a13a); background: rgba(212,161,58,.08); }
+.suse .suse-a { color: inherit; text-decoration: none; display: block; }
+.suse-t { font-size: 12px; color: var(--mut, #9aa); }
+.soff { display: inline-block; font-size: 11px; line-height: 1.5; padding: 0 6px; border-radius: 6px; font-weight: 600; margin-right: 4px; }
+.soff.ok { color: #3ecf8e; background: rgba(62,207,142,.12); }
+.soff.in { color: #5aa9ff; background: rgba(90,169,255,.12); }
+.soff.out { color: #ff6b6b; background: rgba(255,107,107,.12); }
+.soffc .soff-r { padding: 6px 0; border-bottom: 1px solid var(--line, rgba(255,255,255,.06)); }
+.soffc .soff-r:last-of-type { border-bottom: 0; }
+.stip.sold { border-color: rgba(255,170,60,.35); }

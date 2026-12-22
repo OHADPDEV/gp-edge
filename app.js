@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v46';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v47';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -546,7 +546,7 @@ function posFor(ids) {
   let held = 0, cost = 0, val = 0, inst = 0;
   const rows = hold.map((x) => {
     // what you hold is valued at today's real offer price (not the safer pick price) after tax
-    const p = Engine.price(x.k), ps = p ? p.sell : 0, each = p ? ps - Engine.tax(ps) : x.c, now = p ? p.low - Engine.tax(p.low) : x.c;
+    const p = Engine.price(x.k), ps = p ? p.sell : 0, each = p ? ps - Engine.tax(ps, x.k) : x.c, now = p ? p.low - Engine.tax(p.low, x.k) : x.c;
     held += x.q; cost += x.q * x.c; val += x.q * each; inst += x.q * now;
     return { n: x.n, q: x.q, c: x.c, sell: p ? ps : null, each, gain: x.q * (each - x.c), now: x.q * (now - x.c) };
   });
@@ -785,8 +785,8 @@ const tagSrc = (src) => src === 'live' ? '' : ' <span class="xs r">' + (src === 
 function waysCard(id, curKey) {
   const nm = esc(Engine.name(id)), rows = [], w = waysFor(id), p = Engine.price(id);
   // 1. flip the item itself (live numbers, or the last recorded ones with a heads-up)
-  const fc = p ? Engine.calcFlip(id) : null, b = estBuy(id), s = estSell(id), t = Engine.tax(s.v), fp = s.v - t - b.v;
-  const safeP = p ? p.sell - Engine.tax(p.sell) - p.buy : fp, sw = staleInfo(id);
+  const fc = p ? Engine.calcFlip(id) : null, b = estBuy(id), s = estSell(id), t = Engine.tax(s.v, id), fp = s.v - t - b.v;
+  const safeP = p ? p.sell - Engine.tax(p.sell, id) - p.buy : fp, sw = staleInfo(id);
   const fr = fp <= 0 ? null : fc && fc.risky ? fc.risky : safeP <= 0 ? ['only profits if it sells at the very top of its usual price'] : !fc ? ['not enough recent trades to count on it'] : null;
   if (b.v || s.v) rows.push({ kind: 'Flip it', title: 'Buy ' + nm + ', sell ' + nm, href: '#/item/' + (fc ? fc.key : 'i' + id), here: curKey === 'f' + id || curKey === 'i' + id,
     buy: '<span class="num">' + full(b.v) + '</span> <span class="xs mut">offer</span>' + tagSrc(b.src), sell: '<span class="num">' + full(s.v) + '</span> <span class="xs mut">offer</span>' + tagSrc(s.src), tax: t, profit: fp, risky: fr, old: !p || (sw && sw.old > 3600), warn: sw ? [sw] : [],

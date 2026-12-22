@@ -47,7 +47,18 @@ const Engine = (() => {
   const name = (id) => (st.map[id] ? st.map[id][0] : 'Item ' + id);
   const limit = (id) => (st.map[id] ? st.map[id][1] : 0);
   const members = (id) => (st.map[id] ? st.map[id][2] === 1 : true);
-  const tax = (p) => (p < 50 ? 0 : Math.min(Math.floor(p * 0.02), 5e6));
+  // GE tax: 2% of the price each (rounded down), at most 5m each; nothing under 50 gp, and nothing on the items the game lists as tax-free (from the OSRS Wiki list)
+  const NOTAX = ['old school bond', 'energy potion', 'bronze arrow', 'bronze dart', 'iron arrow', 'iron dart', 'mind rune', 'steel arrow', 'steel dart', 'bass', 'bread', 'cake', 'cooked chicken', 'cooked meat', 'herring', 'lobster', 'mackerel', 'meat pie', 'pike', 'salmon', 'shrimps', 'tuna', 'ardougne teleport', 'camelot teleport', 'civitas illa fortis teleport', 'falador teleport', 'games necklace(8)', 'kourend castle teleport', 'lumbridge teleport', 'ring of dueling(8)', 'teleport to house', 'varrock teleport', 'chisel', 'gardening trowel', 'glassblowing pipe', 'hammer', 'needle', 'pestle and mortar', 'rake', 'saw', 'secateurs', 'seed dibber', 'shears', 'spade', 'watering can'];
+  let noTaxIds = null, noTaxAt = 0;
+  const taxFree = (id) => {
+    if (!id || !st.map) return false;
+    if (!noTaxIds || noTaxAt !== st.at.map) {
+      noTaxIds = new Set(); noTaxAt = st.at.map;
+      for (const k in st.map) { const n = String(st.map[k][0]).toLowerCase(); if (NOTAX.includes(n) || (n.startsWith('energy potion(')) || n === 'watering can(0)') noTaxIds.add(+k); }
+    }
+    return noTaxIds.has(+id);
+  };
+  const tax = (p, id) => (p < 50 || taxFree(id) ? 0 : Math.min(Math.floor(p * 0.02), 5e6));
   const isRune = (id) => id >= 554 && id <= 566;
 
   // One item's prices. buy/sell are the realistic prices: no cheaper buy than the hour's average
@@ -109,7 +120,7 @@ const Engine = (() => {
       }
       const c = p.buy * k;
       cost += c; costHigh += p.high * k;
-      stuck += c - k * (p.low - tax(p.low));
+      stuck += c - k * (p.low - tax(p.low, id));
       maxAge = Math.max(maxAge, p.age);
       if (!isRune(id)) {
         const rate = SHARE * p.lv / k;
@@ -123,11 +134,11 @@ const Engine = (() => {
     let sell = 0, taxE = 0, instant = 0, sellRate = Infinity, sellMin = 0;
     for (const [id, q] of r.out) {
       const p = price(id); if (!p) return null;
-      sell += p.sell * q; taxE += tax(p.sell) * q; instant += (p.low - tax(p.low)) * q;
+      sell += p.sell * q; taxE += tax(p.sell, id) * q; instant += (p.low - tax(p.low, id)) * q;
       maxAge = Math.max(maxAge, p.age);
       const rate = SHARE * p.hv / q;
       sellRate = Math.min(sellRate, rate); sellMin = Math.max(sellMin, sideMin(rate));
-      outs.push({ id, label: name(id) + (q !== 1 ? ' x' + q : ''), qty: q, unit: p.sell, tax: tax(p.sell), p });
+      outs.push({ id, label: name(id) + (q !== 1 ? ' x' + q : ''), qty: q, unit: p.sell, tax: tax(p.sell, id), p });
     }
     if (r.fee) { cost += r.fee; costHigh += r.fee; }   // GP paid to an NPC (e.g. Voidwaker 500k)
     // skilling: minutes of play per item made (game tick = 0.6s; tk ticks per action, pa items per action)
@@ -139,8 +150,8 @@ const Engine = (() => {
       key: 'r' + idx, idx, kind: 'recipe', cat: r.k > 0 ? 'skilling' : 'combine', type: r.t, name: r.n, ammo: r.k > 0, ins, outs, runeCost,
       finishNow: sell - taxE - costHigh, fee: r.fee || 0, playEach, req: r.lv || '', how: r.hw || '', act: r.k,
       cost, costHigh, sell, tax: taxE, profit, instantProfit: instant - cost, stuck: Math.max(0, stuck),
-      worst: cost - outs.reduce((a, o) => a + (o.p.floor - tax(o.p.floor)) * o.qty, 0),
-      risky: r.k > 0 ? null : riskWhy(ins.some(x => x.p.chase && x.cost > cost * 0.25), outs.some(o => o.p.fall), sell - taxE - cost, cost - outs.reduce((a, o) => a + (o.p.floor - tax(o.p.floor)) * o.qty, 0), cost > 0 ? (sell - taxE - cost) / cost : 0),
+      worst: cost - outs.reduce((a, o) => a + (o.p.floor - tax(o.p.floor, o.id)) * o.qty, 0),
+      risky: r.k > 0 ? null : riskWhy(ins.some(x => x.p.chase && x.cost > cost * 0.25), outs.some(o => o.p.fall), sell - taxE - cost, cost - outs.reduce((a, o) => a + (o.p.floor - tax(o.p.floor, o.id)) * o.qty, 0), cost > 0 ? (sell - taxE - cost) / cost : 0),
       safe: instant - cost > 0, rate: isFinite(rate) ? rate : 0, limit: isFinite(lim) ? lim : 0,
       t1: buyMin + craftMin + sellMin, buyMin, sellMin, craftMin, slots: ins.length,
       vol: Math.min(...outs.map(o => o.p.vol)), ageMin: maxAge / 60, hidden: maxAge > 7200,
@@ -163,16 +174,16 @@ const Engine = (() => {
     const p = price(id); if (!p) return null;
     const lim = limit(id);   // 0 = the wiki has no buy limit for it: still shown, amount comes from how fast it trades
     if (p.age > 7200 || p.buy < 1) return null;   // v24: traded in the last 2 hours (was 20 min), any price (was 50 gp+)
-    const t = tax(p.sell), profit = p.sell - t - p.buy;
+    const t = tax(p.sell, id), profit = p.sell - t - p.buy;
     if (profit <= 0 || profit / p.buy > 0.3) return null;   // huge gaps are usually stale or rigged prices
     const br = SHARE * p.lv, sr = SHARE * p.hv;
     if (br <= 0 || sr <= 0) return null;
     return {
       key: 'f' + id, kind: 'flip', cat: 'flips', name: name(id), id, runeCost: 0, finishNow: p.sell - t - p.high, ins: [{ id, label: name(id), qty: 1, unit: p.buy, cost: p.buy, p }],
       outs: [{ id, label: name(id), qty: 1, unit: p.sell, tax: t, p }],
-      cost: p.buy, sell: p.sell, tax: t, profit, instantProfit: p.low - tax(p.low) - p.buy,
-      stuck: Math.max(0, p.buy - (p.low - tax(p.low))), safe: p.low - tax(p.low) - p.buy > 0, worst: p.buy - (p.floor - tax(p.floor)),
-      risky: riskWhy(p.chase, p.fall, profit, p.buy - (p.floor - tax(p.floor)), profit / p.buy),
+      cost: p.buy, sell: p.sell, tax: t, profit, instantProfit: p.low - tax(p.low, id) - p.buy,
+      stuck: Math.max(0, p.buy - (p.low - tax(p.low, id))), safe: p.low - tax(p.low, id) - p.buy > 0, worst: p.buy - (p.floor - tax(p.floor, id)),
+      risky: riskWhy(p.chase, p.fall, profit, p.buy - (p.floor - tax(p.floor, id)), profit / p.buy),
       rate: Math.min(br, sr), limit: lim, t1: sideMin(br) + sideMin(sr), buyMin: sideMin(br), sellMin: sideMin(sr), craftMin: 0,
       slots: 1, vol: p.vol, ageMin: p.age / 60, hidden: false, members: members(id), roi: profit / p.buy
     };
@@ -198,7 +209,7 @@ const Engine = (() => {
     let paid = 0, backNow = 0, backSlow = 0, missNow = 0, missOffer = 0, missMin = 0; const missing = [], held = [];
     for (const x of c.ins) {
       const h = have[x.id]; const hq = h ? Math.min(h.q, x.qty) : 0;
-      if (hq > 0) { const pu = h.paid || x.p.buy; paid += pu * hq; backNow += (x.p.low - tax(x.p.low)) * hq; backSlow += (x.p.sell - tax(x.p.sell)) * hq; held.push({ x, q: hq, pu }); }
+      if (hq > 0) { const pu = h.paid || x.p.buy; paid += pu * hq; backNow += (x.p.low - tax(x.p.low, x.id)) * hq; backSlow += (x.p.sell - tax(x.p.sell, x.id)) * hq; held.push({ x, q: hq, pu }); }
       const need = x.qty - hq;
       if (need > 1e-9) { missNow += x.p.high * need; missOffer += x.p.buy * need; missing.push({ x, q: need }); if (!x.rune) missMin = Math.max(missMin, sideMin(SHARE * x.p.lv / need)); }
     }
@@ -270,7 +281,7 @@ const Engine = (() => {
     const outP = c.outs.map(o => o.p), main = outP.reduce((a, b) => (b.v24h < a.v24h ? b : a));
     const surge = main.v24h > 0 ? main.v1h / main.v24h : 1;
     let p24 = 0, ok = true;
-    for (const o of c.outs) { const hp = o.p.high24 || o.p.sell; p24 += (hp - tax(hp)) * o.qty; }
+    for (const o of c.outs) { const hp = o.p.high24 || o.p.sell; p24 += (hp - tax(hp, o.id)) * o.qty; }
     for (const x of c.ins) { const lp = x.p.low24 || x.p.buy; p24 -= lp * x.qty; if (!x.p.low24) ok = false; }
     const trend = ok && p24 > 0 ? c.profit / p24 : (p24 <= 0 && c.profit > 0 ? 2 : 1);
     const spike = main.high24 ? main.sell / main.high24 : 1;
