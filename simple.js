@@ -63,11 +63,16 @@ function vNowSimple() {
     const pz = x.pos; return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) : 'Buy offer waiting', v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
   }).join('') + '</section>';
   // picks that match what makes you money
-  const best = bestMoves().map((x) => Object.assign(x, { fit: fitsRecord(x.c) })).sort((a, b) => b.fit.score - a.fit.score || b.score - a.score).slice(0, 6);
+  // v32: "More options" keeps loading picks as you scroll: the safe ones first, then everything else profitable (marked Riskier)
+  const N = UI.homeN || 6, safe = bestMoves().map((x) => Object.assign(x, { fit: fitsRecord(x.c) })).sort((a, b) => b.fit.score - a.fit.score || b.score - a.score);
+  let pool = safe;
+  if (N > safe.length) { const seen = new Set(safe.map((x) => x.c.key)); pool = safe.concat(picks('combine').concat(picks('flips')).filter((x) => !seen.has(x.c.key)).sort((a, b) => b.score - a.score).map((x) => Object.assign(x, { fit: fitsRecord(x.c), extra: true }))); }
+  const best = pool.slice(0, N);
   h += '<section>' + sHead('Picks for you', '<a class="s gold" href="#/discover">See all</a>') +
-    (best.length ? best.map((x) => sRow({ href: '#/item/' + x.c.key, id: x.c.outs[0].id, t: shortName(x.c), badge: x.fit.bad.length ? '' : 'Fits you', s: (x.c.cat === 'combine' ? 'Combo' : 'Flip') + ' · ~' + T(x.c.t1) + ' · buy ' + F(x.c.cost), v: FS(x.p.total), cls: 'up' })).join('')
+    (best.length ? best.map((x, i) => sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: x.extra && isRisky(x) ? 'Riskier' : x.fit.bad.length ? '' : 'Fits you', s: (x.c.cat === 'combine' ? 'Combo' : 'Flip') + ' · ~' + T(x.c.t1) + ' · buy ' + F(x.c.cost), v: FS(x.p.total), cls: 'up' })).join('')
       : '<p class="s mut">Nothing safe fits right now. Check again in a few minutes.</p>') +
-    '<p class="xs mut" style="margin:6px 2px 0">Sorted by what has made you money: combos first, done within an hour.</p></section>';
+    (N < safe.length + 1 || pool.length > N ? '<button class="btn ghost smore" data-act="homeMore" data-auto="1">More options</button>' : '') +
+    '<p class="xs mut" style="margin:6px 2px 0">Sorted by what has made you money: combos first, done within an hour.' + (N > safe.length ? ' After the ' + safe.length + ' safe picks come the rest, riskier ones marked.' : '') + '</p></section>';
   h += '<button class="btn ghost small sadv" data-act="advHome">Advanced home</button>';
   return h;
 }
@@ -84,7 +89,7 @@ function vDiscover() {
   if (cat === 'flips') h += '<p class="xs mut" style="margin:0">' + REC.combo + '</p>';
   h += '<section class="slist">' + (shown.length ? shown.map((x, i) => { const f = fitsRecord(x.c); return sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: !f.bad.length ? 'Fits you' : isRisky(x) ? 'Riskier' : '', s: 'Buy ' + F(x.c.cost) + ' · sell ' + F(x.c.sell) + ' · ~' + T(x.c.t1), v: FS(x.p.total), cls: 'up' }); }).join('')
     : '<div class="empty">Nothing ' + (S.filt ? 'fits your filters' : 'profitable') + ' right now.</div>') + '</section>';
-  if (rows.length > N) h += '<button class="btn ghost small" data-act="showN" data-v="' + (N + 25) + '">Show more (' + (rows.length - N) + ')</button>';
+  if (rows.length > N) h += '<button class="btn ghost smore" data-act="showN" data-v="' + (N + 25) + '" data-auto="1">More options (' + (rows.length - N) + ' more)</button>';
   return h;
 }
 
@@ -269,3 +274,14 @@ function comboRows() {
     return sRow({ href: '#/item/' + x.c.key, t: x.c.name, badge: ready ? 'Ready' : '', s: ready ? '<b class="gold">Combine and sell at ' + F(x.c.sell) + '</b>' : 'Still to buy: ' + esc(x.missing.map((y) => y.label.replace(/ \(.*\)$/, '')).join(', ')), v: FS(v), cls: pillCls(v) });
   }).join('') + '</section>';
 }
+
+// v32: a "More options" button loads more by itself when you scroll down to it (tap works too)
+Object.assign(ACT, { homeMore: () => { UI.homeN = (UI.homeN || 6) + 10; render(); } });
+let MORE_IO = null;
+function watchMore() {
+  if (!('IntersectionObserver' in window)) return;
+  if (!MORE_IO) MORE_IO = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !UI.moreBusy) { UI.moreBusy = true; MORE_IO.unobserve(e.target); setTimeout(() => { UI.moreBusy = false; const el = e.target; if (document.body.contains(el)) ACT[el.dataset.act](el); }, 250); } }, { rootMargin: '200px' });
+  document.querySelectorAll('[data-auto="1"]').forEach((el) => MORE_IO.observe(el));
+}
+const _render2 = render;
+render = function () { _render2(); if (S.simple) watchMore(); };

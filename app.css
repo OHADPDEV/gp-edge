@@ -424,3 +424,4 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .smood.cold{background:#16202C;border-color:#2E4A66}.smood.cold .smood-dot{background:var(--blue)}
 .stier>div:first-child{flex:1;min-width:0}.stier>div:last-child{flex:none}
 .stier .sr-s{white-space:normal}
+.smore{display:block;width:100%;margin-top:8px}
