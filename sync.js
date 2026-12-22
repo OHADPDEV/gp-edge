@@ -1,4 +1,4 @@
-// Coffer <-> your PC watcher, through your private ntfy channel.
+// Coffer <-> your PC watcher. Main link (v37): Firebase Realtime Database, live. Backup: your private ntfy channel.
 //   <channel>        : chat lines (the app sends "!..." lines: the watcher acts without a reply notification)
 //   <channel>-state  : the watcher posts your open offers, recent sales, daily totals and holdings here
 //   <channel>-hist   : every buy and sale since your stats reset, split into pieces under 4 KB
@@ -7,6 +7,44 @@
 const Sync = (() => {
   const SERVER = 'https://ntfy.sh';
   let state = null, lastFetch = 0, lastErr = '', hist = null;
+  // ---------- v37: Firebase Realtime Database (free) is the main link; ntfy stays as the backup ----------
+  // The watcher writes /c/<channel>/state and /c/<channel>/hist (one JSON string each). Only your PC can write;
+  // reading needs your private channel name, which stays on this phone. A live stream pushes every change here.
+  const FB = 'https://coffer-osrs-default-rtdb.europe-west1.firebasedatabase.app';
+  let es = null, esTopic = '', esAlive = 0, histAt = 0, histFetched = 0;
+  const node = (topic, n) => FB + '/c/' + encodeURIComponent(topic) + (n ? '/' + n : '') + '.json';
+  function takeState(str) {
+    try { const s = typeof str === 'string' ? JSON.parse(str) : null; if (s && s.v === 1 && (!state || !state.at || s.at >= state.at)) { state = s; lastFetch = Date.now(); localStorage.setItem('gpe-state', JSON.stringify(s)); return true; } } catch (e) { /* ignore a bad message */ }
+    return false;
+  }
+  function takeHist(str) {
+    try { const x = typeof str === 'string' ? JSON.parse(str) : null; if (x && Array.isArray(x.tx) && x.h >= histAt) { hist = x.tx; histAt = x.h; localStorage.setItem('gpe-hist', JSON.stringify({ at: x.h, tx: x.tx })); return true; } } catch (e) { /* ignore */ }
+    return false;
+  }
+  function live(topic) {
+    if (!window.EventSource || (es && esTopic === topic)) return;
+    if (es) es.close();
+    esTopic = topic; es = new EventSource(node(topic));
+    const onData = (e) => {
+      esAlive = Date.now(); let d; try { d = JSON.parse(e.data); } catch (x) { return; }
+      let changed = false;
+      if (!d || d.path == null) return;
+      if (d.path === '/') { if (d.data) { if (d.data.state) changed = takeState(d.data.state) || changed; if (d.data.hist) changed = takeHist(d.data.hist) || changed; } }
+      else if (d.path === '/state') changed = takeState(d.data);
+      else if (d.path === '/hist') changed = takeHist(d.data);
+      if (changed && api.onLive) { lastErr = ''; api.onLive(); }
+    };
+    es.addEventListener('put', onData); es.addEventListener('patch', onData);
+    es.addEventListener('keep-alive', () => { esAlive = Date.now(); });
+    es.addEventListener('cancel', () => { es.close(); es = null; esAlive = 0; });
+    es.onerror = () => { esAlive = 0; };   // the browser reconnects by itself; polling covers the gap
+  }
+  async function fbRefresh(topic) {
+    const r = await fetch(node(topic, 'state'), { cache: 'no-store' }); if (!r.ok) throw new Error('firebase ' + r.status);
+    const v = await r.json(); if (!v) throw new Error('no data yet');
+    takeState(v); lastFetch = Date.now();
+    if (Date.now() - histFetched > 300000) { histFetched = Date.now(); const h = await fetch(node(topic, 'hist'), { cache: 'no-store' }); if (h.ok) takeHist(await h.json()); }
+  }
 
   // the newest complete set of history pieces wins; the last good one stays on this phone
   async function fetchHist(topic) {
@@ -38,14 +76,18 @@ const Sync = (() => {
       if (m.event !== 'message') continue;
       let body = m.message;
       if (m.attachment && m.attachment.url) body = await (await fetch(m.attachment.url)).text();
-      try { const s = JSON.parse(body); if (s && s.v === 1) { state = s; break; } } catch (e) { /* not a state message */ }
+      try { const s = JSON.parse(body); if (s && s.v === 1) { if (!state || !state.at || s.at > state.at) state = s; break; } } catch (e) { /* not a state message */ }
     }
     lastFetch = Date.now();
     try { if (state) localStorage.setItem('gpe-state', JSON.stringify(state)); } catch (e) { /* ignore */ }
     return state;
   }
   async function refresh(topic) {
-    try { await fetchState(topic); lastErr = ''; } catch (e) { lastErr = e.message || String(e); }
+    if (!topic) return state;
+    live(topic);
+    if (Date.now() - esAlive < 75000 && state) return state;   // the live stream is up: nothing to fetch
+    try { await fbRefresh(topic); lastErr = ''; return state; } catch (e) { lastErr = e.message || String(e); }
+    try { await fetchState(topic); lastErr = ''; } catch (e) { lastErr = e.message || String(e); }   // backup: ntfy
     try { await fetchHist(topic); } catch (e) { /* keep the last history */ }
     return state;
   }
@@ -56,5 +98,6 @@ const Sync = (() => {
   // ntfy.sh does not accept messages sent from other websites (an anti-abuse rule), so commands
   // go through your own GP chat page: the app copies them and opens it, you paste and send.
   const chatUrl = (topic) => SERVER + '/' + encodeURIComponent(topic);
-  return { refresh, cached, chatUrl, history, get state() { return state; }, get lastFetch() { return lastFetch; }, get error() { return lastErr; } };
+  const api = { refresh, cached, chatUrl, history, onLive: null, get live() { return Date.now() - esAlive < 75000; }, get state() { return state; }, get lastFetch() { return lastFetch; }, get error() { return lastErr; } };
+  return api;
 })();

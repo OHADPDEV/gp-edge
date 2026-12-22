@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v36';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v37';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -2005,7 +2005,7 @@ async function refreshPrices(force) {
 }
 async function refreshSync(force) {
   if (!S.topic) return;
-  const before = Sync.state && Sync.state.at;
+  const before = UI.stAt;   // v37: the live stream may already have updated the state before this runs
   await Sync.refresh(S.topic);
   const st = Sync.state;
   try { adoptCfg(st); } catch (e) { console.error(e); }
@@ -2013,10 +2013,12 @@ async function refreshSync(force) {
   try { notifyBuys(st); } catch (e) { console.error(e); }
   if (st && st.reply && st.reply.t > UI.lastReply && UI.lastReply) toast(st.reply.msg.slice(0, 160));
   if (st && st.reply) UI.lastReply = st.reply.t;
+  UI.stAt = st && st.at;
   if ((force || (st && st.at !== before)) && !typing()) render();
 }
 setInterval(() => { if (!document.hidden) refreshPrices(false); }, 60000);
-setInterval(() => { if (!document.hidden) refreshSync(false); }, 20000);   // v25: fills show in the app within ~20s
+Sync.onLive = () => refreshSync(false);   // v37: Firebase pushes each change: fills show within seconds
+setInterval(() => { if (!document.hidden) refreshSync(false); }, 20000);   // backup check every 20s (skipped while the live stream is up)
 setInterval(() => { if (!document.hidden && !typing()) { const l = $('.live'); if (l) l.outerHTML = liveLine(); } }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshPrices(false); refreshSync(false); } });
 
