@@ -267,7 +267,7 @@ function vBest() {
 let MYH = { k: '' };
 function myHour() {
   const rows = allTx(); if (!rows.length) return null;
-  const k = rows.length + '|' + rows[0].t; if (MYH.k === k) return MYH.v;
+  const k = rows.length + '|' + rows[0].t + '|' + ymd(new Date()) + '|' + rows.reduce((t, r) => t + (r.pr || 0) + (r.p || 0) * 1e-3, 0); if (MYH.k === k) return MYH.v;
   const asc = rows.slice().sort((a, b) => a.t - b.t), q = {}, parts = {};
   for (const c of Engine.allRecipes(true)) if (c.outs.length === 1 && !parts[c.outs[0].id]) parts[c.outs[0].id] = c.ins.filter((x) => !x.rune).map((x) => ({ id: x.id, n: x.qty / c.outs[0].qty }));
   const take = (id, n, before) => { const a = q[id] || []; let first = 0; while (n > 1e-9 && a.length && a[0].t <= before) { const u = Math.min(n, a[0].q); if (!first) first = a[0].t; a[0].q -= u; n -= u; if (a[0].q <= 1e-9) a.shift(); } return first; };
@@ -301,7 +301,7 @@ function winLoss() {
 }
 function winLossCard() {
   const s = winLoss(); if (!s.n) return '';
-  const pw = Math.round(s.w / s.n * 100), nm = (r) => esc(Engine.name(r.id) || '?') + (r.q > 1 ? ' x' + full(r.q) : '');
+  const pw = Math.round(s.w / s.n * 100), nm = (r) => (r.cid ? '<b class="tid">T' + r.cid + '</b> ' : '') + esc(Engine.name(r.id) || '?') + (r.q > 1 ? ' x' + full(r.q) : '');
   return '<section class="card swl"><div class="row"><h2>Wins vs losses</h2><span class="s mut">' + ['today', 'this week', 'this month', 'this year'][UI.period > 3 ? 0 : UI.period] + '</span></div>' +
     '<div class="swl-bar" role="img" aria-label="' + pw + '% of sales made money"><span style="width:' + pw + '%"></span></div>' +
     '<div class="grid2"><div><div class="xs mut">Wins</div><div class="num g">' + s.w + ' · ' + FS(s.gw) + '</div></div><div style="text-align:right"><div class="xs mut">Losses</div><div class="num r">' + s.l + ' · ' + FS(s.gl) + '</div></div></div>' +
@@ -382,11 +382,11 @@ function vTradesSimple() {
   const ids = [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos);   // plates and other combo parts without an item id show in the combo rows
   h += '<section>' + sHead('Positions (' + ids.length + ')') + (ids.length ? ids.map((x) => {
     const pz = x.pos, cb = comboOf(x.id);
-    return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), badge: cb ? 'part of ' + esc(cb.c.name) : '', s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + (pz.offers.length ? ' · offer open' : '') : 'Buy offer waiting · ' + pz.offers.map((o) => full(o.g || 0) + ' of ' + full(o.q)).join(', '), v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
+    return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), badge: cb ? 'part of ' + esc(cb.c.name) : '', s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + (pz.offers.length ? ' · offer ' + pz.offers.map((o) => 'O' + o.i).join(', ') + ' open' : '') : 'Buy offer ' + pz.offers.map((o) => 'O' + o.i + ' ' + full(o.g || 0) + ' of ' + full(o.q)).join(', '), v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
   }).join('') : '<p class="s mut">Nothing bought or waiting.</p>') + '</section>';
   h += recordCard();
   const n = UI.txn || 15;
-  h += '<section class="card"><h2>History</h2>' + (tx.length ? txList(tx.slice(0, n), true) + (tx.length > n ? '<button class="btn ghost small" data-act="txMore">Show more</button>' : '') : '<p class="s mut">Nothing yet.</p>') + '</section>';
+  h += '<section class="card"><h2>History</h2><p class="xs mut" style="margin:0">Every trade has an ID: <b class="tid">T12</b> = a finished trade, <b class="tid">O34</b> = an open offer. Tell Claude the ID to fix or change one.</p>' + (tx.length ? txList(tx.slice(0, n), true) + (tx.length > n ? '<button class="btn ghost small" data-act="txMore">Show more</button>' : '') : '<p class="s mut">Nothing yet.</p>') + '</section>';
   h += '<button class="btn ghost small sadv" data-act="advTrades">Advanced trades view (slots, limits, edits)</button>';
   return h;
 }
@@ -443,7 +443,8 @@ Object.assign(ACT, { homeMore: () => { UI.homeN = (UI.homeN || 6) + 10; render()
 let MORE_IO = null;
 function watchMore() {
   if (!('IntersectionObserver' in window)) return;
-  if (!MORE_IO) MORE_IO = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !UI.moreBusy) { UI.moreBusy = true; MORE_IO.unobserve(e.target); setTimeout(() => { UI.moreBusy = false; const el = e.target; if (document.body.contains(el)) ACT[el.dataset.act](el); }, 250); } }, { rootMargin: '200px' });
+  if (MORE_IO) MORE_IO.disconnect();   // v42: forget buttons from the last screen
+  else MORE_IO = new IntersectionObserver((es) => { for (const e of es) if (e.isIntersecting && !UI.moreBusy) { UI.moreBusy = true; MORE_IO.unobserve(e.target); setTimeout(() => { UI.moreBusy = false; const el = e.target; if (document.body.contains(el)) ACT[el.dataset.act](el); }, 250); } }, { rootMargin: '200px' });
   document.querySelectorAll('[data-auto="1"]').forEach((el) => MORE_IO.observe(el));
 }
 const _render2 = render;
@@ -519,22 +520,22 @@ Object.assign(ACT, {
 let TRC = { k: '', v: [] };
 function tradeRecs() {
   const rows = allTx(); if (!rows.length) return [];
-  const key = rows.length + '|' + rows[0].t; if (TRC.k === key) return TRC.v;
+  const key = rows.length + '|' + rows[0].t + '|' + rows.reduce((t, r) => t + (r.pr || 0) + (r.p || 0) * 1e-3, 0); if (TRC.k === key) return TRC.v;
   const asc = rows.slice().sort((a, b) => a.t - b.t), q = {}, parts = {}, out = [];
   for (const c of Engine.allRecipes(true)) if (c.outs.length === 1 && !parts[c.outs[0].id]) parts[c.outs[0].id] = c.ins.filter((x) => !x.rune).map((x) => ({ id: x.id, n: x.qty / c.outs[0].qty }));
   const take = (id, n, before) => { const a = q[id] || []; let first = 0; while (n > 1e-9 && a.length && a[0].t <= before) { const u = Math.min(n, a[0].q); if (!first) first = a[0].t; a[0].q -= u; n -= u; if (a[0].q <= 1e-9) a.shift(); } return first; };
   for (const r of asc) {
     if (r.s === 'b') { (q[r.id] = q[r.id] || []).push({ t: r.t, q: r.q }); continue; }
-    if (r.pr == null) continue;
     let start = take(r.id, r.q, r.t), combo = false;
     if (!start && parts[r.id]) for (const p of parts[r.id]) { const f = take(p.id, p.n * r.q, r.t); if (f) { combo = true; if (!start || f < start) start = f; } }
+    if (r.pr == null) continue;   // unknown profit: its buys are used up, but it cannot be scored
     if (start && r.t - start > 3 * 86400) start = 0;
     const gross = (r.p || 0) * r.q, cap = Math.max(1, gross - (r.tx || 0) - r.pr), held = start ? (r.t - start) / 3600 : null;
     const pz = Engine.price(r.id), vol = pz ? pz.vol : 0;
     const high = cap >= 25e6 || vol < 15 || (held != null && held > 3) || Math.abs(r.pr) >= 1e6;
     const low = cap <= 8e6 && vol >= 40 && (held == null || held <= 1) && Math.abs(r.pr) < 5e5;
     const med = (cap >= 1e6 && cap <= 60e6 && (held == null || held <= 4)) || (!high && !low);
-    out.push({ id: r.id, t: r.t, start, held, pr: r.pr, q: r.q, cap, combo, vol, prof: { high, med, low } });
+    out.push({ id: r.id, t: r.t, start, held, pr: r.pr, q: r.q, cap, combo, vol, cid: r.cid, prof: { high, med, low } });
   }
   TRC = { k: key, v: out }; return out;
 }
@@ -544,7 +545,7 @@ function statsOf(list) {
   return { n, w: w.length, wr: n ? w.length / n : 0, pr, hrs, perH: hrs > 0.05 ? pr / hrs : null, avg: n ? pr / n : 0, held: hl.length ? hl.reduce((t, x) => t + x.held, 0) / hl.length : null, cap: n ? list.reduce((t, x) => t + x.cap, 0) / n : 0 };
 }
 const nmR = (r) => esc(Engine.name(r.id) || '?') + (r.q > 1 ? ' x' + full(r.q) : '');
-const recLine = (r) => '<a class="line s" href="#/item/i' + r.id + '"><span>' + nmR(r) + '<br><span class="xs mut">' + new Date(r.t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (r.held != null ? ' · held ' + hrsTxt(r.held) : '') + '</span></span><b class="num ' + (r.pr >= 0 ? 'g' : 'r') + '">' + FS(r.pr) + '</b></a>';
+const recLine = (r) => '<a class="line s" href="#/item/i' + r.id + '"><span>' + nmR(r) + '<br><span class="xs mut">' + (r.cid ? '<b class="tid">T' + r.cid + '</b> · ' : '') + new Date(r.t * 1000).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) + (r.held != null ? ' · held ' + hrsTxt(r.held) : '') + '</span></span><b class="num ' + (r.pr >= 0 ? 'g' : 'r') + '">' + FS(r.pr) + '</b></a>';
 function statGrid(s) {
   const c = (l, v, cls) => '<div><div class="xs mut">' + l + '</div><div class="num ' + (cls || '') + '">' + v + '</div></div>';
   return '<div class="grid3 sstats">' + c('Profit', FS(s.pr), s.pr >= 0 ? 'g' : 'r') + c('Win rate', Math.round(s.wr * 100) + '%') + c('Trades', s.n) +
@@ -663,3 +664,48 @@ render = function () {
 function profLine() { const a = activeProfile(); return '<a class="xs sprofline" href="#/profile">Profile: <b>' + (a ? PROFILES[a].n : S.filt ? 'your own filters' : 'none') + '</b> · change</a>'; }
 const _vSettings41 = vSettings;
 vSettings = function () { const full = _vSettings41(), i = full.indexOf('<section'); return i < 0 ? full + profilePicker() : full.slice(0, i) + profilePicker() + full.slice(i); };
+
+// ---------- v42: Support box: type a message, it lands on your PC (support-inbox.md + a Windows notification) for Claude ----------
+const SUPK = 'gpe-sup';
+const supList = () => { try { return JSON.parse(localStorage.getItem(SUPK) || '[]'); } catch (e) { return []; } };
+function supSheet() {
+  const got = new Set(((Sync.sup || {}).got) || []), list = supList().slice(-5).reverse();
+  return '<div class="ssup-bg" data-act="supClose"></div><div class="ssup" role="dialog" aria-modal="true" aria-label="Message Claude">' +
+    '<div class="row"><h2>Message Claude</h2><button class="back ssup-x" data-act="supClose" aria-label="Close">&#10005;</button></div>' +
+    '<p class="xs mut" style="margin:0">Anything to fix or change: a trade (use its ID, like T12 or O34), a screen, an idea. It goes straight to your PC, no other app.</p>' +
+    '<textarea class="inp" data-sup maxlength="2000" rows="5" placeholder="e.g. T15 shows the wrong profit, it should be about 600k">' + esc(UI.supText || '') + '</textarea>' +
+    '<div class="btns"><button class="btn small" data-act="supSend"' + (UI.supBusy ? ' disabled' : '') + '>' + (UI.supBusy ? 'Sending…' : 'Send') + '</button><button class="btn ghost small" data-act="supClose">Cancel</button></div>' +
+    (list.length ? '<div class="ssup-list"><div class="xs mut">Your last messages</div>' + list.map((m) => '<div class="line s"><span>' + esc(m.t.length > 70 ? m.t.slice(0, 67) + '…' : m.t) + '<br><span class="xs mut">' + new Date(m.at * 1000).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '</span></span><span class="xs ' + (got.has(m.k) ? 'g' : 'mut') + '">' + (got.has(m.k) ? 'On your PC' : 'Waiting for your PC') + '</span></div>').join('') + '</div>' : '') +
+    '</div>';
+}
+function drawSup() {
+  let el = document.getElementById('supwrap');
+  if (!UI.supOpen) { if (el) el.remove(); return; }
+  if (!el) { el = document.createElement('div'); el.id = 'supwrap'; document.body.appendChild(el); }
+  el.innerHTML = supSheet();
+  const ta = el.querySelector('[data-sup]'); if (ta) { ta.addEventListener('input', () => { UI.supText = ta.value; }); if (!UI.supFocused) { UI.supFocused = true; ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); } }
+}
+Object.assign(ACT, {
+  supOpen: (el) => { if (!S.topic) return toast('Add your channel name in Settings first.'); UI.supOpen = true; UI.supFocused = false; if (el && el.dataset.pre && !UI.supText) UI.supText = el.dataset.pre; drawSup(); },
+  supClose: () => { UI.supOpen = false; drawSup(); },
+  supSend: async () => {
+    const t = (UI.supText || '').trim(); if (!t) return toast('Type your message first.');
+    UI.supBusy = true; drawSup();
+    try {
+      const k = await Sync.sendSupport(S.topic, t, location.hash.slice(0, 190), APP_V);
+      const l = supList(); l.push({ k, t, at: Math.floor(Date.now() / 1000) }); localStorage.setItem(SUPK, JSON.stringify(l.slice(-20)));
+      UI.supText = ''; toast('Sent. It reaches your PC within about 30 seconds.');
+    } catch (e) { toast('Could not send: ' + (e.message || e) + '. Check your internet and try again.'); }
+    UI.supBusy = false; drawSup();
+  },
+});
+Sync.onSup = () => { if (UI.supOpen) drawSup(); };
+const supBtn = (pre) => '<button class="btn ghost ssup-btn" data-act="supOpen"' + (pre ? ' data-pre="' + esc(pre) + '"' : '') + '>' + ICON.chat + ' Message Claude</button>';
+ICON.chat = '<svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>';
+// where the button shows: top of Profile, top of Settings, and on each item page (with the item filled in)
+const _vProfile42 = vProfile;
+vProfile = function () { const h = _vProfile42(), i = h.indexOf('<section'); return i < 0 ? h + supBtn() : h.slice(0, i) + supBtn() + h.slice(i); };
+const _vSettings42 = vSettings;
+vSettings = function () { const h = _vSettings42(), i = h.indexOf('<section'); return i < 0 ? h + supBtn() : h.slice(0, i) + supBtn() + h.slice(i); };
+const _vItem42 = vItem;
+vItem = function (key) { const h = _vItem42(key); let nm = ''; try { const c = key[0] === 'i' ? null : Engine.byKey(key); nm = c ? c.name : Engine.name(+key.slice(1)); } catch (e) { /* ignore */ } return h + supBtn(nm ? 'About ' + nm + ': ' : ''); };

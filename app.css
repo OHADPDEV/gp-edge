@@ -450,3 +450,12 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .sptab .line, .card button.line { width: 100%; background: transparent; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; padding-left: 0; padding-right: 0; }
 .stend { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 8px; line-height: 1.4; }
 .stip .srow { margin: 0; }
+.tid { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .72rem; font-weight: 600; color: var(--gold, #d4a640); letter-spacing: .02em; }
+/* v42: support box */
+.ssup-btn { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; }
+.ssup-bg { position: fixed; inset: 0; background: rgba(0,0,0,.55); z-index: 90; }
+.ssup { position: fixed; left: 0; right: 0; bottom: 0; z-index: 91; max-width: 560px; margin: 0 auto; background: var(--s1); border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 18px 18px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 10px; max-height: 85vh; overflow: auto; }
+.ssup textarea { width: 100%; resize: vertical; min-height: 110px; font: inherit; box-sizing: border-box; }
+.ssup-list { display: flex; flex-direction: column; gap: 6px; border-top: 1px solid var(--line, rgba(255,255,255,.12)); padding-top: 8px; }
+.ssup-x { font-size: 1.1rem; line-height: 1; }
+#toast { z-index: 95; }

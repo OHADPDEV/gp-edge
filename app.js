@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v41';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v42';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -133,7 +133,14 @@ function seeded(k) { let h = UI.seed | 0; for (let i = 0; i < k.length; i++) h =
 // safeOnly: only trades that pass every risk check (Home's Star, Top 3 and Next best stay this way).
 // Lists: risk 'first' = safe ones first, then the riskier ones with their warning; 'safe' = hide riskier; 'mixed' = one list.
 const isRisky = (x) => (!!x.c.risky && x.c.cat !== 'skilling') || x.c.t1 > 240;   // riskier, or so slow one takes over 4 hours
-function picks(kind, ignoreLimits, safeOnly) {
+const PKC = {};
+function picks(kind, ignoreLimits, safeOnly) {   // v42: cached 5s per set of inputs
+  const k = [kind, !!ignoreLimits, !!safeOnly, Engine.st.at.latest, Engine.st.at.vol, S.sort, (S.sorts || []).join("+"), S.filt, S.useGp, S.time, S.minProfit, S.maxLoss, S.risk, S.price, S.minVol, S.heatFilter, S.onlySafe, S.skipTax, S.members, S.hidden.length, S.favs.length, S.useGp && !ignoreLimits ? budget() : 0].join("|");
+  const c = PKC[k]; if (c && Date.now() - c.at < 5000) return c.v.map((x) => Object.assign({}, x));
+  for (const kk in PKC) if (Date.now() - PKC[kk].at > 5000) delete PKC[kk];
+  const v = picks0(kind, ignoreLimits, safeOnly); PKC[k] = { at: Date.now(), v }; return v.map((x) => Object.assign({}, x));
+}
+function picks0(kind, ignoreLimits, safeOnly) {
   const useF = S.filt && !ignoreLimits;
   const bud = S.useGp && !ignoreLimits ? budget() : Infinity;
   // score = profit per hour, nudged away from flips everyone is on (Too hot) and toward ones still quiet (Hot)
@@ -1488,7 +1495,13 @@ function histChart(pts, step) {
 
 // ---------- your trade history (the PC watcher sends every buy and sale on <channel>-hist) ----------
 // a row: [item id, 0 buy / 1 sale, qty, price each, time, profit, tax, sale id, likely]
-function allTx() {
+let ATX = { h: null, at: -1, n: -1, v: [] };
+function allTx() {   // v42: cached until the history or the live state changes
+  const H = Sync.history(), st0 = Sync.cached() || {}, n0 = H.length + (st0.recent || []).length + (st0.buys || []).length;
+  if (ATX.h === H && ATX.at === st0.at && ATX.n === n0) return ATX.v;
+  ATX = { h: H, at: st0.at, n: n0, v: allTx0() }; return ATX.v;
+}
+function allTx0() {
   let rows = Sync.history();
   const st = Sync.cached() || {};
   const live = (st.buys || []).map((b) => [b.it, 0, b.q, null, b.t]).concat((st.recent || []).map((c) => [idByName(c.n) || 0, 1, c.q, c.p, c.t, c.m > 0 ? null : c.pr, c.tx, c.c, c.e ? 1 : 0]));
@@ -1521,7 +1534,7 @@ function txRow(x, showName) {
   const sale = x.s === 's', tot = sale ? x.p * x.q - x.tx : (x.p || 0) * x.q;
   return '<div class="txr"' + (showName ? ' data-go="#/item/i' + x.id + '"' : '') + '><div class="txl"><span class="pt ' + x.s + '">' + (sale ? 'SOLD' : 'BOUGHT') + '</span><div style="min-width:0">' +
     (showName ? '<a class="nml s" style="font-weight:600" href="#/item/i' + x.id + '">' + esc(Engine.name(x.id)) + '</a>' : '') +
-    '<div class="xs mut">' + full(x.q) + ' x ' + (x.p == null ? 'price?' : full(x.p)) + ' · ' + hhmm(x.t) + (x.est ? ' · likely' : '') + '</div></div></div>' +
+    '<div class="xs mut">' + (sale && x.cid ? '<b class="tid">T' + x.cid + '</b> · ' : '') + full(x.q) + ' x ' + (x.p == null ? 'price?' : full(x.p)) + ' · ' + hhmm(x.t) + (x.est ? ' · likely' : '') + '</div></div></div>' +
     '<div class="txv"><div class="num s">' + (x.p == null ? '–' : (sale ? '+' : '-') + F(tot)) + '</div>' + (sale ? '<div class="xs num ' + (x.pr == null ? 'mut' : x.pr >= 0 ? 'g' : 'r') + '">' + (x.pr == null ? 'cost?' : FS(x.pr)) + '</div>' : '<div class="xs mut">paid</div>') + '</div>' +
     (sale && x.cid ? '<button class="txe" data-act="editSale" data-c="' + x.cid + '" aria-label="Fix this sale">Edit</button>' : '<span class="txe-sp"></span>') + '</div>' +
     (sale && x.cid && UI.editSale === x.cid ? saleForm(x) : '');
@@ -1550,7 +1563,7 @@ function holdForm(id, pos) {
     '<p class="xs mut" style="margin:0">Use this if the app has the amount or price wrong. 0 removes it.</p><div class="btns"><button class="btn small" data-act="saveHold" data-id="' + id + '">Save</button><button class="btn ghost small" data-act="editHold" data-id="' + id + '">Close</button></div></div>';
 }
 function offerForm(o) {
-  return '<div class="editf"><div class="s" style="font-weight:600">Change offer #' + o.i + '</div><div class="grid2"><label class="lbl">How many<input class="inp" data-eq inputmode="decimal" value="' + o.q + '"></label><label class="lbl">Price each<input class="inp" data-ep value="' + full(o.p) + '"></label></div>' +
+  return '<div class="editf"><div class="s" style="font-weight:600">Change offer O' + o.i + '</div><div class="grid2"><label class="lbl">How many<input class="inp" data-eq inputmode="decimal" value="' + o.q + '"></label><label class="lbl">Price each<input class="inp" data-ep value="' + full(o.p) + '"></label></div>' +
     '<p class="xs mut" style="margin:0">Changed it in the game? Put the new numbers here so alerts stay right.</p><div class="btns"><button class="btn small" data-act="saveOffer" data-i="' + o.i + '">Save</button><button class="btn ghost small" data-act="editOffer" data-i="' + o.i + '">Close</button></div></div>';
 }
 function offerStatus(o) {
@@ -1564,7 +1577,7 @@ function offerStatus(o) {
 }
 function offerBlock(o) {
   const buy = o.s === 'b';
-  return '<div class="poff"><div class="row s"><span><span class="pt ' + o.s + '">' + (buy ? 'BUYING' : 'SELLING') + '</span> <span class="num">' + full(o.q) + ' x ' + full(o.p) + '</span></span><span class="tag" style="flex:none">' + (o.src === 'dink' ? 'RuneLite: exact' : 'Price watch') + '</span></div>' +
+  return '<div class="poff"><div class="row s"><span><span class="pt ' + o.s + '">' + (buy ? 'BUYING' : 'SELLING') + '</span> <b class="tid">O' + o.i + '</b> <span class="num">' + full(o.q) + ' x ' + full(o.p) + '</span></span><span class="tag" style="flex:none">' + (o.src === 'dink' ? 'RuneLite: exact' : 'Price watch') + '</span></div>' +
     '<div class="prog"><span style="width:' + Math.min(100, (o.g || 0) / o.q * 100).toFixed(1) + '%"></span></div>' +
     '<div class="xs soft">' + (o.g > 0 ? full(o.g) + ' of ' + full(o.q) + (buy ? ' bought' : ' sold') + ' · ' : '') + esc(offerStatus(o)) + '</div>' +
     (UI.partOf === o.i ? partForm(o) : '') + (UI.editOffer === o.i ? offerForm(o) : '') +
@@ -1909,7 +1922,7 @@ const ACT = {
     if (location.hash !== '#/trades') location.hash = '#/trades'; else render(); scrollTo(0, 0);
   },
   done: (el) => { const i = el.dataset.i, o = (Sync.cached().open || []).find((x) => String(x.i) === i); const v = prompt('It filled at what price each?', o ? short(o.p) : ''); if (v === null) return; const p = parseGp(v); sendCmd('done ' + i + (p ? ' ' + p : ''), null, true); },
-  cancel: (el) => { if (confirm('Stop watching offer #' + el.dataset.i + '? (Cancel it in the game too.)')) sendCmd('cancel ' + el.dataset.i, null, true); },
+  cancel: (el) => { if (confirm('Stop watching offer O' + el.dataset.i + '? (Cancel it in the game too.)')) sendCmd('cancel ' + el.dataset.i, null, true); },
   step: (el) => { const i = +el.dataset.i; UI.openStep = UI.openStep === i ? -1 : i; render(); },
   markdone: (el) => { S.done[el.dataset.v] = true; save(); render(); },
   testSync: async () => { if (!S.topic) return toast('Type your channel name first.'); toast('Checking…'); await Sync.refresh(S.topic); toast(Sync.state ? 'Connected. Last update ' + ago(Date.now() / 1000 - Sync.state.at) : Sync.error ? 'Could not connect: ' + Sync.error : 'Reached ntfy, but no update from your PC yet. Is the watcher running?'); render(); },
