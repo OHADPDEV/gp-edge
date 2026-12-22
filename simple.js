@@ -56,13 +56,13 @@ function vNowSimple() {
     '<div class="s mut">' + (m.stack ? 'Stack ' + F(m.stack) + ' · free to use <span class="g">' + F(m.free) + '</span>' : 'Set your GP stack in Trades') + (s ? ' · ' + s.n + ' sale' + (s.n === 1 ? '' : 's') : '') + '</div>' +
     (s && s.pts.length > 1 ? spark(s.pts, 96, s.p >= 0 ? '#5BD68A' : '#FF8A7A', true) : '<div class="sflat"></div>') +
     '<div class="sper">' + ['1D', '1W', '1M', '1Y'].map((l, i) => '<button class="' + ((UI.period > 3 ? 0 : UI.period) === i ? 'on' : '') + '" data-act="period" data-i="' + i + '">' + l + '</button>').join('') + '</div></section>';
-  h += hourTiles() + winLossCard();
-  // what you are in right now
+  // what you are in right now (v55: first, right under your profit; cheap leftovers folded into one line)
   h += comboRows();
-  const held = st ? [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos && !comboOf(x.id)) : [];
-  if (held.length) h += '<section>' + sHead('Your positions', '<a class="s gold" href="#/trades">All trades</a>') + held.slice(0, 6).map((x) => {
+  const held = st ? [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos && !comboOf(x.id) && !isHiddenPos(x.id)) : [];
+  const big = held.filter((x) => !isSmallPos(x.pos)), small = held.filter((x) => isSmallPos(x.pos));
+  if (held.length) h += '<section>' + sHead('Your positions', '<a class="s gold" href="#/trades">All trades</a>') + big.slice(0, 6).map((x) => {
     const pz = x.pos; return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) : 'Buy offer waiting', v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
-  }).join('') + '</section>';
+  }).join('') + smallLine(small) + '</section>';
   // picks that match what makes you money
   // v32: "More options" keeps loading picks as you scroll: the safe ones first, then everything else profitable (marked Riskier)
   const N = UI.homeN || 6, safe = bestMoves().map((x) => Object.assign(x, { fit: fitsRecord(x.c) })).sort((a, b) => b.fit.score - a.fit.score || b.score - a.score);
@@ -74,6 +74,7 @@ function vNowSimple() {
       : '<p class="s mut">Nothing safe fits right now. Check again in a few minutes.</p>') +
     (N < safe.length + 1 || pool.length > N ? '<button class="btn ghost smore" data-act="homeMore" data-auto="1">More options</button>' : '') +
     '<p class="xs mut" style="margin:6px 2px 0">Sorted by what has made you money: combos first, done within an hour. Each = profit per item, selling at once to selling patiently.' + (N > safe.length ? ' After the ' + safe.length + ' safe picks come the rest, riskier ones marked.' : '') + '</p></section>';
+  h += '<!--glance--><section class="sglance">' + sHead('Today at a glance') + hourTiles() + winLossCard() + '</section>';
   h += '<button class="btn ghost small sadv" data-act="advHome">Advanced home</button>';
   return h;
 }
@@ -87,7 +88,7 @@ function vDiscover() {
     '<div class="row" style="gap:8px;align-items:flex-start">' + sortChips() +
     '<button class="chip ' + (UI.showF ? 'on' : '') + '" data-act="showF">Filters' + (S.filt ? ' (on)' : '') + '</button></div>' + sortNote() + profLine();
   if (UI.showF) h += filterBar() + filterPanel();
-  if (cat === 'flips') h += '<p class="xs mut" style="margin:0">' + REC.combo + '</p>';
+  // v55: the "combos win 83%" note moved to Profile (less text above the list)
   h += '<section class="slist">' + (shown.length ? shown.map((x, i) => { const f = fitsRecord(x.c); return sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: !f.bad.length ? 'Fits you' : isRisky(x) ? 'Riskier' : '', s: speedTag(x.c.t1) + ' · each ' + profRange(x.c) + ' · buy ' + F(x.c.cost), v: FS(x.p.total), cls: 'up' }); }).join('')
     : '<div class="empty">Nothing ' + (S.filt ? 'fits your filters' : 'profitable') + ' right now.</div>') + '</section>';
   if (rows.length > N) h += '<button class="btn ghost smore" data-act="showN" data-v="' + (N + 25) + '" data-auto="1">More options (' + (rows.length - N) + ' more)</button>';
@@ -379,11 +380,12 @@ function vTradesSimple() {
   h += '<section class="shero"><div class="xs mut">Profit today</div><div class="sbig ' + (s && s.p < 0 ? 'r' : 'g') + '">' + (s ? FS(s.p) : '–') + '</div><div class="s mut">Since reset ' + FS(real) + ' · since ' + sinceTxt() + '</div></section>';
   const ms = missList(); if (ms.length) h += '<section class="needs"><h2>Needs details (' + ms.length + ')</h2>' + ms.map((m) => missCard(m, false)).join('') + '</section>';
   h += comboRows();
-  const ids = [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos);   // plates and other combo parts without an item id show in the combo rows
-  h += '<section>' + sHead('Positions (' + ids.length + ')') + (ids.length ? ids.map((x) => {
+  const ids = [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos && !isHiddenPos(x.id));   // plates and other combo parts without an item id show in the combo rows
+  const smallT = ids.filter((x) => isSmallPos(x.pos) && !comboOf(x.id) && !x.pos.offers.length);   // v55: cheap leftovers fold into one line
+  h += '<section>' + sHead('Positions (' + ids.length + ')') + (ids.length ? ids.filter((x) => !smallT.includes(x)).map((x) => {
     const pz = x.pos, cb = comboOf(x.id);
     return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), badge: cb ? 'part of ' + esc(cb.c.name) : '', s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + (pz.offers.length ? ' · offer ' + pz.offers.map((o) => 'O' + o.i).join(', ') + ' open' : '') : 'Buy offer ' + pz.offers.map((o) => 'O' + o.i + ' ' + full(o.g || 0) + ' of ' + full(o.q)).join(', '), v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
-  }).join('') : '<p class="s mut">Nothing bought or waiting.</p>') + '</section>';
+  }).join('') + smallLine(smallT) : '<p class="s mut">Nothing bought or waiting.</p>') + '</section>';
   h += recordCard();
   const n = UI.txn || 15;
   h += '<section class="card"><h2>History</h2><p class="xs mut" style="margin:0">Every trade has an ID: <b class="tid">T12</b> = a finished trade, <b class="tid">O34</b> = an open offer. Tell Claude the ID to fix or change one.</p>' + (tx.length ? txList(tx.slice(0, n), true) + (tx.length > n ? '<button class="btn ghost small" data-act="txMore">Show more</button>' : '') : '<p class="s mut">Nothing yet.</p>') + '</section>';
@@ -472,7 +474,7 @@ function sortChips() {
   return '<div class="chips" role="group" aria-label="Sort, tick more than one to combine">' + Object.entries(SORTK).map(([k, o]) => '<button class="chip ' + (ks.includes(k) ? 'on' : '') + '" aria-pressed="' + ks.includes(k) + '" data-act="sort2" data-v="' + k + '">' + o.l + '</button>').join('') + '</div>';
 }
 function sortNote() {
-  const ks = curSorts(); if (ks.length < 2) return '';
+  const ks = curSorts(); if (ks.length < 2 || S.simple) return '';
   return '<p class="xs mut" style="margin:0">Combined: each trade is ranked on ' + ks.map((k) => SORTK[k].l.toLowerCase()).join(' + ') + ' together, best mix first.</p>';
 }
 Object.assign(ACT, {
@@ -909,7 +911,7 @@ function acctNudge() {
   const cur = acTrader(), others = acList().filter((n) => n !== cur && acCur() !== 'all');
   const idle = others.filter((n) => !acOpen(n).length), busy = others.filter((n) => acOpen(n).length);
   if (!others.length) return '';
-  return '<div class="stip">' + (idle.length ? '<b>' + idle.map(esc).join(', ') + '</b> ' + (idle.length > 1 ? 'have' : 'has') + ' no offers in: 8 free slots each. Switch to ' + (idle.length > 1 ? 'one' : 'it') + ' and place trades that ' + esc(cur) + ' is not already doing.' : '') +
+  return '<div class="stip">' + (idle.length ? '<b>' + idle.map(esc).join(', ') + '</b> ' + (idle.length > 1 ? 'have' : 'has') + ' idle: 8 free slots each. Switch to put ' + (idle.length > 1 ? 'them' : 'it') + ' to work.' : '') +
     (busy.length ? (idle.length ? '<br>' : '') + busy.map((n) => esc(n) + ': ' + acOpen(n).length + (acOpen(n).length > 1 ? ' offers in' : ' offer in')).join(' · ') : '') + '</div>';
 }
 // item page: buy limit hand-off, same-item warning, and how many accounts the item has room for
@@ -1556,7 +1558,7 @@ const _vDiscover51 = vDiscover;
 vDiscover = function () {
   let h = _vDiscover51(); if ((S.dcat || 'combine') === 'skilling') return h;
   const on = S.recRank !== false;
-  const note = '<p class="xs mut srec">' + (on ? 'Ranked for you: combos and items you win on first, cheap bulk items with thin margins last.' : 'Plain order: by the numbers only.') + ' <button class="srec-b" data-act="recrank">' + (on ? 'Plain order' : 'Rank for me') + '</button></p>';
+  const note = '<p class="xs mut srec">' + (on ? 'Ranked for you: your winners first, thin bulk items last.' : 'Plain order: by the numbers only.') + ' <button class="srec-b" data-act="recrank">' + (on ? 'Plain order' : 'Rank for me') + '</button></p>';
   const i = h.indexOf('<section class="slist">'); return i < 0 ? h : h.slice(0, i) + note + h.slice(i);
 };
 ACT.recrank = () => { S.recRank = S.recRank === false; BEST.at = 0; save(); render(); };
@@ -1805,7 +1807,7 @@ function slowPicksCard() {
     '<p class="xs mut" style="margin:6px 2px 0">These take longer to buy and sell, but pay more. Good for a slot you can leave alone.</p></section>';
 }
 const _vNowSimple54 = vNowSimple;
-vNowSimple = function () { const h = _vNowSimple54(), c = slowPicksCard(), i = h.lastIndexOf('<button class="btn ghost small sadv"'); return c && i > 0 ? h.slice(0, i) + c + h.slice(i) : h + c; };
+vNowSimple = function () { const h = _vNowSimple54(), c = slowPicksCard(), i = h.indexOf('<!--glance-->'); return c && i > 0 ? h.slice(0, i) + c + h.slice(i) : h + c; };
 function fastBox(c) {
   let n = null; try { n = comboNums(c); } catch (e) { return ''; }
   if (!n || !isFinite(n.worst)) return '';
@@ -1822,3 +1824,70 @@ vItem = function (key) {
   const fb = fastBox(c); if (!fb) return h;
   const i = h.indexOf('<section class="card snums"'); return i < 0 ? h : h.slice(0, i) + fb + h.slice(i);
 };
+
+// ======================= v55: clean-up. Simple/Detailed switch on every screen, cheap leftovers in one line, rarely used cards folded, hide personal items =======================
+const SMALL_POS = 500000;
+function isSmallPos(pz) { return !!pz && !(pz.offers && pz.offers.length) && (pz.cost || 0) < SMALL_POS; }
+function hiddenSet() { try { return new Set(JSON.parse(localStorage.getItem('gpe-hidden') || '[]')); } catch (e) { return new Set(); } }
+function isHiddenPos(id) { return hiddenSet().has((acCur ? acCur() : '') + '|' + id); }
+function smallLine(list) {
+  if (!list || !list.length) return '';
+  const paid = list.reduce((a, x) => a + (x.pos.cost || 0), 0), un = list.reduce((a, x) => a + (x.pos.unreal || 0), 0);
+  return '<details class="ssmall"><summary><span>Small items (' + list.length + '): ' + esc(list.slice(0, 4).map((x) => Engine.name(x.id)).join(', ')) + (list.length > 4 ? '…' : '') + '</span><span class="num mut">' + F(paid) + '</span></summary>' +
+    list.map((x) => sRow({ href: '#/item/i' + x.id, id: 0, t: Engine.name(x.id), s: 'You hold ' + full(Math.round((x.pos.held || 0) * 100) / 100) + ' · paid ' + F((x.pos.cost || 0) / Math.max(1, x.pos.held || 1)), v: FS(x.pos.unreal || 0), cls: pillCls(x.pos.unreal || 0) })).join('') +
+    '<p class="xs mut" style="margin:4px 2px 0">Things under ' + F(SMALL_POS) + ' each, like runes for a combo. ' + (un ? 'Worth ' + FS(un) + ' against what you paid.' : '') + '</p></details>';
+}
+/* hide an item you bought to play with: it leaves your positions here, and your PC stops counting it as a trade */
+Object.assign(ACT, {
+  hidePos: async (el) => {
+    const id = +el.dataset.id, a = acCur ? acCur() : '', hs = hiddenSet(); hs.add(a + '|' + id); localStorage.setItem('gpe-hidden', JSON.stringify([...hs]));
+    try { await sendBox('COFFER-HIDE ' + id + ' ' + (a === 'all' ? '' : a)); } catch (e) { /* offline: hidden here anyway */ }
+    toast('Hidden. It no longer counts as a trade.'); location.hash = '#/trades';
+  },
+  unhidePos: (el) => { const hs = hiddenSet(); hs.delete(el.dataset.k); localStorage.setItem('gpe-hidden', JSON.stringify([...hs])); toast('Shown again here. Tell Claude if your PC should count it again.'); render(); },
+  vmode: () => { S.simple = !S.simple; UI.advHome = false; UI.advTrades = false; save(); render(); scrollTo(0, 0); },
+});
+function hideCard(id) {
+  const st = Sync.cached(); const h = st && (st.hold || []).find((x) => x.k === id); if (!h) return '';
+  return '<section class="card shide"><div class="row"><h2>Not a trade?</h2></div><p class="s mut" style="margin:0 0 8px">Bought this to play with, not to flip? Hide it: it leaves your trades and the profit numbers.</p><button class="btn ghost" data-act="hidePos" data-id="' + id + '">Hide it from my trades</button></section>';
+}
+const _vItem55 = vItem;
+vItem = function (key) { const h = _vItem55(key); if (!key || key[0] !== 'i') return h; const c = hideCard(+key.slice(1)); if (!c) return h; const i = h.lastIndexOf('<button class="btn ghost small sup'); return i > 0 ? h.slice(0, i) + c + h.slice(i) : h + c; };
+/* fold cards you rarely need: tap the title to open; remembers what you opened */
+UI.fold = UI.fold || {};
+function foldCards(titles, groupTitle) {
+  const secs = [...document.querySelectorAll('#view > section.card, #view .cols > section.card')].filter((s) => { const h = s.querySelector('h2'); return h && titles.some((t) => h.textContent.trim().indexOf(t) === 0); });
+  if (!secs.length) return;
+  if (groupTitle) {
+    const d = document.createElement('details'); d.className = 'card sfold sgroup'; d.open = !!UI.fold[groupTitle];
+    d.innerHTML = '<summary><h2>' + esc(groupTitle) + ' <span class="xs mut">(' + secs.length + ')</span></h2></summary>';
+    secs[0].before(d); secs.forEach((s) => d.appendChild(s)); d.addEventListener('toggle', () => { UI.fold[groupTitle] = d.open; });
+    return;
+  }
+  for (const s of secs) {
+    const h2 = s.querySelector('h2'), t = h2.textContent.trim(), d = document.createElement('details');
+    d.className = s.className + ' sfold'; d.open = !!UI.fold[t];
+    const sum = document.createElement('summary'), row = h2.closest('.row');
+    sum.appendChild(row && row.parentElement === s ? row : h2); d.appendChild(sum);
+    while (s.firstChild) d.appendChild(s.firstChild);
+    s.replaceWith(d); d.addEventListener('toggle', () => { UI.fold[t] = d.open; });
+  }
+}
+function tidyScreen() {
+  const v = document.querySelector('#view'); if (!v) return;
+  /* the switch, top right of every screen */
+  const tr = v.querySelector('.top .tr');
+  if (tr && !tr.querySelector('.vm-btn')) { const b = document.createElement('button'); b.className = 'vm-btn'; b.dataset.act = 'vmode'; b.setAttribute('aria-label', S.simple ? 'Show more details' : 'Back to the simple view'); b.innerHTML = S.simple ? '<span>Detailed</span>' : '<span>Simple</span>'; tr.prepend(b); }
+  const add = tr && tr.querySelector('[data-act="add"]'); if (add && innerWidth < 480) { add.textContent = '+'; add.setAttribute('aria-label', 'Add a trade'); add.style.minWidth = '36px'; }
+  if (!S.simple) return;
+  const r = UI.route;
+  if (r === 'settings') foldCards(['Trading profile', 'Setup helper', 'How I trade', 'Alerts (sent by', 'Quiet hours', 'What the tags mean', 'My data']);
+  if (r === 'profile') {
+    foldCards(['Trading profile']);
+    foldCards(['By profile', 'Month forecast', 'Trade this more often', 'Most traded', 'Least traded', 'Your tendencies', 'All your trades'], 'More stats');
+    const mc = [...v.querySelectorAll(':scope > .btn, :scope > button.btn')].find((b) => /Message Claude/.test(b.textContent)); if (mc) v.appendChild(mc);
+  }
+  if (r === 'trades') foldCards(['Parts: bought vs used', 'Your record']);
+}
+const _render55 = render;
+render = function () { _render55(); try { tidyScreen(); } catch (e) { console.error(e); } };

@@ -583,3 +583,26 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .fastbox .fb-c { background: rgba(255,255,255,.03); border: 1px solid var(--line); border-radius: 12px; padding: 8px; }
 .fastbox .fb-c .num { font-size: 1.1rem; font-weight: 700; }
 .srow .sr-s { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
+/* v55 clean-up */
+.vm-btn { border: 1px solid var(--gold); color: var(--gold); background: transparent; border-radius: 99px; padding: 6px 12px; font: 600 .78rem Inter, system-ui, sans-serif; white-space: nowrap; }
+.vm-btn:active { background: rgba(226, 176, 74, .15); }
+.simple .sadv { display: none; }
+.simple .smood .xs.mut { display: none; }
+.simple .smood { padding-top: 10px; padding-bottom: 10px; }
+.simple .shour > div > .xs.mut:last-child, .simple .sbesttile .xs.mut:last-child { display: none; }
+.ssmall { margin-top: 4px; border: 1px solid var(--line); border-radius: 14px; padding: 10px 12px; }
+.ssmall > summary { list-style: none; display: flex; justify-content: space-between; gap: 10px; cursor: pointer; font-size: .82rem; color: var(--mut); }
+.ssmall > summary::-webkit-details-marker { display: none; }
+.ssmall > summary span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ssmall > summary::after { content: '+'; color: var(--gold); margin-left: 6px; }
+.ssmall[open] > summary::after { content: '−'; }
+details.sfold > summary { list-style: none; cursor: pointer; }
+details.sfold > summary::-webkit-details-marker { display: none; }
+details.sfold > summary h2::after { content: ' +'; color: var(--gold); font-weight: 400; }
+details.sfold[open] > summary h2::after { content: ' −'; }
+details.sfold:not([open]) { gap: 0; }
+details.sgroup > section.card { margin-top: 10px; }
+.sglance .grid2 { margin-top: 0; }
+.top .live { white-space: nowrap; }
+@media (max-width: 480px) { .vm-btn { padding: 5px 9px; font-size: .72rem; } .top .tr { gap: 4px; } .top .brand h1 { font-size: 1.25rem; } }
+@media (max-width: 480px) { .top { gap: 8px; } .top > div:first-child, .top .brand { min-width: 0; } .top .live { overflow: hidden; text-overflow: ellipsis; } .top .tr .back { width: 36px; height: 36px; min-width: 36px; } }
