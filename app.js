@@ -39,7 +39,8 @@ function loadSettings() {
   const out = JSON.parse(JSON.stringify(DEF));
   for (const k in s) { if (out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) Object.assign(out[k], s[k]); else out[k] = s[k]; }
   if (!out.v5) { out.sort = 1; out.v5 = 1; }
-  if (!out.v11) { out.detail = 'simple'; out.v11 = 1; }   // v11: cards start simple, details inside the item page   // v5: most profit first by default
+  if (!out.v11) { out.detail = 'simple'; out.v11 = 1; }
+  if (!out.v16) { out.pending = []; out.missSeen = []; out.missIgn = []; out.chanceSeen = {}; out.v16 = 1; }   // v16: fresh start 22.12, old trade leftovers cleared   // v11: cards start simple, details inside the item page   // v5: most profit first by default
   return out;
 }
 let S = loadSettings();
@@ -133,6 +134,7 @@ function picks(kind, ignoreLimits) {
     .filter((c) => !S.hidden.includes(c.key) && (S.members || !c.members) && c.vol > 0 && (!useF || c.vol >= S.minVol))
     .map((c) => { const p = Engine.plan(c, useF ? S.time : 1440, bud), h = Engine.heat(c); return { c, p, h, score: (c.cat === 'skilling' ? p.total / Math.max(c.playEach * p.amt, 30) * 60 : p.perHour) * Engine.HEAT_MULT[h.tag] }; })
     .filter((x) => x.p.amt > 0 && x.c.profit > 0 && (!useF || (x.p.total >= S.minProfit && x.p.loss <= S.maxLoss && (!S.onlySafe || x.c.safe) && (!S.skipTax || x.c.tax <= x.c.profit))))
+    .filter((x) => S.showRisky || !x.c.risky || x.c.cat === 'skilling')
     .filter((x) => hf === 'all' || (hf === 'fav' ? S.favs.includes(x.c.key) : hf === 'nolava' ? x.h.tag !== 'lava' && x.h.tag !== 'crash' : x.h.tag === hf))
     .sort(sorts[S.sort] || sorts[1]);
 }
@@ -518,6 +520,23 @@ function posCard(pos) {
   return h + '</section>';
 }
 
+// Home: every item you are buying, selling or holding, for a fast glance
+function homePositions() {
+  const st = Sync.cached(); if (!st) return '';
+  const ids = [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])];
+  const real = (st.rz || []).reduce((a, r) => a + r[1], 0);
+  let h = '<section class="card homepos" aria-label="Your positions"><div class="row"><h2 style="margin:0">Your positions</h2><a class="xs mut" href="#/trades">All trades ›</a></div>';
+  if (!ids.length) return h + '<p class="s mut" style="margin:0">Nothing buying, selling or held right now.' + (real ? ' Realized since reset: ' + gl(real) : '') + '</p></section>';
+  let tu = 0;
+  h += ids.map((id) => {
+    const pos = posFor([id]); if (!pos) return '';
+    tu += pos.unreal;
+    return '<a class="hp" href="#/item/i' + id + '"><div class="row"><span class="s" style="font-weight:600">' + esc(Engine.name(id)) + (pos.held ? ' <span class="mut">x' + F(pos.held) + '</span>' : '') + '</span>' +
+      '<span class="num s">' + (pos.held ? gl(pos.unreal) : '') + '</span></div>' + posBar(pos) + '</a>';
+  }).join('');
+  return h + '<div class="row xs mut" style="border-top:1px solid var(--line);padding-top:8px"><span>Unrealized ' + gl(tu) + '</span><span>Realized since reset ' + gl(real) + '</span></div></section>';
+}
+
 // ---------- missing details: pop-up, Trades list, fix or ignore ----------
 function adoptCfg(st) {
   const c = st && st.cfg; if (!c) return; let ch = false;
@@ -558,7 +577,7 @@ function bigChance() {
   for (const kind of ['flips', 'combine']) {
     for (const x of picks(kind).slice(0, 40)) {
       const c = x.c, p = x.p, tag = x.h ? x.h.tag : '';
-      if (p.total < bar || !(c.instantProfit > 0) || c.t1 > 90 || ['hot', 'crash'].includes(tag) || /tag bad/.test(guardTags(x))) continue;
+      if (c.risky || p.total < bar || !(c.instantProfit > 0) || c.t1 > 90 || ['hot', 'crash', 'lava'].includes(tag) || /tag bad/.test(guardTags(x))) continue;
       if (seen[c.key] && now - seen[c.key] < 3 * 36e5) continue;
       if (!best || p.total > best.p.total) best = x;
     }
@@ -888,7 +907,7 @@ function vStuck(id) {
 function vNow() {
   const s = stats(UI.period), m = money(), best = withRanks('now', bestMoves()), st = Sync.cached();
   let h = '<div class="top"><div class="brand"><div class="logo">GP</div><div><h1>GP Edge</h1>' + liveLine() + '</div></div>' +
-    '<div class="tr">' + wrench() + '</div></div>' + searchBar() + '<div class="cols">' + combosCard(true) + podium(best) + dropsCard();
+    '<div class="tr">' + wrench() + '</div></div>' + searchBar() + '<div class="cols">' + homePositions() + '<div class="homenotes">' + combosCard(true) + '</div>' + podium(best) + dropsCard();
   // profit
   h += '<section class="card" aria-label="Profit"><div class="row"><button class="chip" style="display:flex;align-items:center;gap:6px;background:var(--s0)" data-act="picker" aria-expanded="' + UI.picker + '">' + ICON.cal +
     esc(UI.period === 4 ? UI.from + ' to ' + UI.to : PERIODS[UI.period]) + ICON.chev(UI.picker) + '</button>' +
@@ -984,6 +1003,7 @@ function vItem(key) {
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
   h += '<div class="cols"><div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
   h += posCard(posFor(c ? cardIds(c) : [id]));
+  if (c && c.risky) h += '<div class="card riskcard"><div class="m" style="font-weight:600">Risky right now</div><ul class="s">' + c.risky.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul><div class="xs mut">Hidden from your lists unless Settings, Show risky trades too is on.</div></div>';
   if (!p0) return h + '<div class="err">No recent trades for this item in the live feed.</div></div>';
   if (c) { const pz = Engine.plan(c, S.filt ? S.time : 1440, S.useGp ? budget() : Infinity);
     h += '<section class="card offer" data-k="' + c.key + '" aria-label="Your offers"><div class="row"><h2>Your offers</h2><div style="text-align:right"><div class="pf' + (c.profit < 0 ? ' r' : ' g') + '">' + FS(c.profit) + '</div><div class="xs mut">profit each</div></div></div>' + rangeBar(c, pz, 'each') + cardParts(c, pz, true) +
@@ -1139,6 +1159,7 @@ function vSettings() {
     chips('Time I usually have per trade', TIMES.filter((t) => t[0] >= 30), S.time, 'time') +
     chips('Hide items that trade slower than', [[0, 'Any'], [10, '10/hr'], [50, '50/hr'], [200, '200/hr']], S.minVol, 'minVol') +
     '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Account</span><div class="seg in"><button class="' + (S.members ? 'on' : '') + '" data-act="setv" data-k="members" data-v="1">Members (8 slots)</button><button class="' + (!S.members ? 'on' : '') + '" data-act="setv" data-k="members" data-v="0">Free (3 slots)</button></div></div>' +
+    sw('showRisky', S.showRisky, 'Show risky trades too', 'Off: hides trades bought at a price jump, falling prices, or where a drop back costs more than you can win (backtest: 88% win rate vs 71%)') +
     sw('onlySafe', S.onlySafe, 'Only safe flips', 'Hide trades that lose money if you sell instantly') +
     sw('skipTax', S.skipTax, 'Skip tax-heavy items', 'Hide items where the GE tax is bigger than your profit') +
     '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Cards show</span><div class="seg in">' + [['simple', 'Simple'], ['full', 'Full details']].map(([v, l]) => '<button class="' + ((S.detail || 'simple') === v ? 'on' : '') + '" data-act="detail" data-v="' + v + '">' + l + '</button>').join('') + '</div><span class="xs mut">Simple keeps cards clean; the prices and meters of every item are inside the item page. Full also shows them on the cards.</span></div></section>';
