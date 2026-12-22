@@ -809,3 +809,172 @@ histChart = function (pts, step) {
     '<div class="cell"><div class="k">Range</div><div class="v m">' + F(loI[0]) + ' – ' + F(hiI[0]) + '</div><div class="xs mut">low ' + dl(loI[1]) + '<br>high ' + dl(hiI[1]) + '</div></div></div>' +
     (guide ? '<p class="note" style="margin:0">All time is the official GE guide price, one point per day since ' + new Date(pts[0].timestamp * 1000).getFullYear() + '. It moves slower than real trades.</p>' : '<p class="xs mut" style="margin:0">Middle of buy and sell prices. One-off odd trades are smoothed out.</p>');
 };
+
+// ======================= v45: several game accounts on one profile =======================
+// The PC watcher tags every trade with the game account that made it (RuneLite sends the player name).
+// Pick an account at the top of Home or Profile: every page then shows only that account. "All accounts" adds them up.
+// Records from before accounts existed belong to the main account.
+const AVS = {
+  sword: '<path d="M19 2h3v3L10 17l-3-3zM4 14l6 6-2 2-1.5-1.5L4 23l-3-3 2.5-2.5L2 16z"/>',
+  shield: '<path d="M12 2 4 5v6c0 5 3.4 9.4 8 11 4.6-1.6 8-6 8-11V5z"/>',
+  hat: '<path d="M12 1 5.5 18h13zM2 18h20v3H2z"/>',
+  coin: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5.5" fill="rgba(0,0,0,.28)"/>',
+  gem: '<path d="M6 3h12l4 6-10 13L2 9z"/>',
+  skull: '<path d="M12 2a8 8 0 0 0-8 8c0 3 1.4 5 3 6.2V21h10v-4.8c1.6-1.2 3-3.2 3-6.2a8 8 0 0 0-8-8z"/><circle cx="9" cy="11" r="2.2" fill="rgba(0,0,0,.55)"/><circle cx="15" cy="11" r="2.2" fill="rgba(0,0,0,.55)"/>',
+  fish: '<path d="M1 12c3-5.5 9.5-6.5 15-3.2L22 5v14l-6-3.8C10.5 18.5 4 17.5 1 12z"/>',
+  crown: '<path d="M2 7l5 4 5-7 5 7 5-4-2 12H4zM4 20h16v2H4z"/>'
+};
+const AVC = ['#B8862E', '#3E8E5A', '#3B6FB5', '#A8423A', '#7A4FA8', '#2E8C8C', '#C26A2B', '#5D6470'];
+let ACC = { sel: '', pics: {} };
+try { ACC.sel = localStorage.getItem('gpe-acct') || ''; ACC.pics = JSON.parse(localStorage.getItem('gpe-accts') || '{}') || {}; } catch (e) { /* private mode */ }
+function acSave() { try { localStorage.setItem('gpe-acct', ACC.sel); localStorage.setItem('gpe-accts', JSON.stringify(ACC.pics)); } catch (e) { /* ignore */ } }
+Sync.cachedAll = Sync.cached; Sync.historyAll = Sync.history;
+function acMain() { const st = Sync.cachedAll(); return (st && st.ac && st.ac.main) || 'Main'; }
+let ACL = { st: null, h: null, v: [] };
+function acList() {
+  const st = Sync.cachedAll(), H = Sync.historyAll(); if (ACL.st === st && ACL.h === H) return ACL.v;
+  const m = acMain(), out = [m], add = (n) => { if (n && !out.includes(n)) out.push(n); };
+  for (const s of (st && st.ac && st.ac.seen) || []) add(s[0]);
+  if (st) for (const k of ['open', 'hold', 'buys', 'recent']) for (const x of st[k] || []) add(x.a);
+  for (const r of H) add(r[9]);
+  ACL = { st, h: H, v: out }; return out;
+}
+const acMany = () => acList().length > 1;
+function acCur() { const l = acList(); if (ACC.sel === 'all' && l.length > 1) return 'all'; return l.includes(ACC.sel) ? ACC.sel : acMain(); }
+const acTrader = () => { const c = acCur(); return c === 'all' ? acMain() : c; };   // the account the tips are for
+const acOf = (x) => (x && x.a) || acMain();
+let ACV = {}, AHV = {};
+Sync.history = function () {
+  const H = Sync.historyAll(), cur = acCur(); if (cur === 'all' || !acMany()) return H;
+  if (AHV.h === H && AHV.a === cur) return AHV.v;
+  const m = acMain(), v = H.filter((r) => (r[9] || m) === cur); AHV = { h: H, a: cur, v }; return v;
+};
+Sync.cached = function () {
+  const st = Sync.cachedAll(), cur = acCur(); if (!st || cur === 'all' || !acMany()) return st;
+  const H = Sync.historyAll(); if (ACV.st === st && ACV.h === H && ACV.a === cur) return ACV.v;
+  const m = acMain(), mine = (x) => (x.a || m) === cur;
+  const v = Object.assign({}, st, { open: (st.open || []).filter(mine), hold: (st.hold || []).filter(mine), buys: (st.buys || []).filter(mine), recent: (st.recent || []).filter(mine), months: {} });
+  // this account's own totals, from its own sales
+  const sales = Sync.history().filter((r) => r[1]).map((r) => ({ n: Engine.name(r[0]), pr: r[5], tx: r[6] || 0, t: r[4], c: r[7] })), got = new Set(sales.map((s) => s.c));
+  for (const c of v.recent) if (!got.has(c.c)) sales.push({ n: c.n, pr: c.m > 0 ? null : c.pr, tx: c.tx || 0, t: c.t, c: c.c });
+  const days = {}; for (const s of sales) { const k = ymd(new Date(s.t * 1000)), d = days[k] || (days[k] = [0, 0, 0]); d[0] += s.pr || 0; d[1] += s.tx; d[2]++; }
+  const k = sales.filter((s) => s.pr != null), by = {};
+  for (const s of k) { const b = by[s.n] || (by[s.n] = [s.n, 0, 0, 0]); b[1] += s.pr; b[2]++; b[3] = Math.max(b[3], s.t); }
+  const items = Object.values(by), cids = new Set(sales.map((s) => s.c));
+  v.days = days;
+  v.stats = { w: k.filter((s) => s.pr > 0).length, l: k.filter((s) => s.pr <= 0).length, gp: k.reduce((a, s) => a + s.pr, 0), cost: 0, tx: sales.reduce((a, s) => a + s.tx, 0), all: sales.length,
+    best: items.filter((x) => x[1] > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map((x) => x.slice(0, 3)), worst: items.filter((x) => x[1] < 0).sort((a, b) => a[1] - b[1]).slice(0, 5).map((x) => x.slice(0, 3)),
+    top: k.slice().sort((a, b) => b.pr - a.pr).slice(0, 3).map((s) => [s.n, s.pr, s.t]), bottom: k.filter((s) => s.pr < 0).sort((a, b) => a.pr - b.pr).slice(0, 3).map((s) => [s.n, s.pr, s.t]) };
+  v.rz = items.sort((a, b) => b[3] - a[3]).slice(0, 15).map((x) => [x[0], x[1], x[3]]);
+  v.miss = (st.miss || []).filter((x) => cids.has(x[0]));
+  ACV = { st, h: H, a: cur, v }; return v;
+};
+// ---- per-account facts for the tips ----
+function acToday(name) { const t0 = new Date(); t0.setHours(0, 0, 0, 0); const s = t0 / 1000, m = acMain(); return Sync.historyAll().filter((r) => r[1] && r[4] >= s && (r[9] || m) === name).reduce((a, r) => a + (r[5] || 0), 0); }
+function acOpen(name) { const st = Sync.cachedAll(); return ((st && st.open) || []).filter((o) => acOf(o) === name); }
+function acBought(id) {   // bought in the last 4 hours, per account (the GE buy limit counts per account)
+  const st = Sync.cachedAll(), now = Date.now() / 1000, out = {};
+  for (const b of (st && st.buys) || []) if (b.it === id && now - b.t < 14400) { const o = out[acOf(b)] || (out[acOf(b)] = { q: 0, t0: b.t }); o.q += b.q; o.t0 = Math.min(o.t0, b.t); }
+  return out;
+}
+function avSvg(name, size) {
+  const p = ACC.pics[name] || {}, keys = Object.keys(AVS); let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  const k = AVS[p.av] ? p.av : keys[h % keys.length], col = AVC[p.c != null ? p.c : h % AVC.length];
+  return '<span class="av" style="width:' + size + 'px;height:' + size + 'px;background:' + col + '"><svg viewBox="0 0 24 24" aria-hidden="true">' + AVS[k] + '</svg></span>';
+}
+function acLine(name) { const n = acOpen(name).length, td = acToday(name); return (n ? n + ' offer' + (n > 1 ? 's' : '') + ' in' : 'no offers in') + (td ? ' · today ' + FS(td) : ''); }
+function acctBar() {
+  const l = acList(), cur = acCur(), m = acMain();
+  let h = '<div class="acctbar"><button class="acct" data-act="acctMenu" aria-expanded="' + !!UI.acctOpen + '">' +
+    (cur === 'all' ? '<span class="av av-all" style="width:38px;height:38px">' + l.length + '</span>' : avSvg(cur, 38)) +
+    '<span class="acct-t"><b>' + esc(cur === 'all' ? 'All accounts' : cur) + '</b><small>' + (cur === 'all' ? l.length + ' accounts added up' : (cur === m ? 'Main account · ' : '') + acLine(cur)) + '</small></span>' +
+    '<svg class="acct-c" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>';
+  if (UI.acctOpen) {
+    h += '<div class="acctmenu" role="menu">' + l.map((n) => '<button class="acct-o ' + (n === cur ? 'on' : '') + '" data-act="acctSet" data-n="' + esc(n) + '" role="menuitem">' + avSvg(n, 30) +
+      '<span class="acct-t"><b>' + esc(n) + '</b><small>' + (n === m ? 'Main · ' : '') + acLine(n) + '</small></span></button>').join('');
+    if (l.length > 1) h += '<button class="acct-o ' + (cur === 'all' ? 'on' : '') + '" data-act="acctSet" data-n="all" role="menuitem"><span class="av av-all" style="width:30px;height:30px">' + l.length + '</span><span class="acct-t"><b>All accounts</b><small>every account added up</small></span></button>';
+    else h += '<p class="xs mut" style="margin:6px 4px">To add another account, log into it in RuneLite with Dink on. It shows up here by itself after its first trade.</p>';
+    if (cur !== 'all') {
+      const p = ACC.pics[cur] || {};
+      h += '<div class="acct-pics"><div class="xs mut">Picture for ' + esc(cur) + '</div><div class="avgrid">' + Object.keys(AVS).map((k) => '<button class="avpick ' + (p.av === k ? 'on' : '') + '" data-act="acctPic" data-k="' + k + '" aria-label="' + k + '"><span class="av" style="width:34px;height:34px;background:' + AVC[p.c != null ? p.c : 0] + '"><svg viewBox="0 0 24 24">' + AVS[k] + '</svg></span></button>').join('') + '</div>' +
+        '<div class="avcols">' + AVC.map((c, i) => '<button class="avcol ' + (p.c === i ? 'on' : '') + '" data-act="acctCol" data-i="' + i + '" style="background:' + c + '" aria-label="Colour ' + (i + 1) + '"></button>').join('') + '</div></div>';
+    }
+    h += '</div>';
+  }
+  return h + '</div>';
+}
+// Home: what the other accounts are doing (put an idle one to work)
+function acctNudge() {
+  if (!acMany()) return '';
+  const cur = acTrader(), others = acList().filter((n) => n !== cur && acCur() !== 'all');
+  const idle = others.filter((n) => !acOpen(n).length), busy = others.filter((n) => acOpen(n).length);
+  if (!others.length) return '';
+  return '<div class="stip">' + (idle.length ? '<b>' + idle.map(esc).join(', ') + '</b> ' + (idle.length > 1 ? 'have' : 'has') + ' no offers in: 8 free slots each. Switch to ' + (idle.length > 1 ? 'one' : 'it') + ' and place trades that ' + esc(cur) + ' is not already doing.' : '') +
+    (busy.length ? (idle.length ? '<br>' : '') + busy.map((n) => esc(n) + ': ' + acOpen(n).length + (acOpen(n).length > 1 ? ' offers in' : ' offer in')).join(' · ') : '') + '</div>';
+}
+// item page: buy limit hand-off, same-item warning, and how many accounts the item has room for
+function acctTips(id, c) {
+  if (!acMany()) return '';
+  const cur = acTrader(), l = acList(), ids = c ? cardIds(c) : [id], tips = [], now = Date.now() / 1000;
+  for (const pid of [...new Set(ids)]) {
+    const lim = Engine.limit(pid), b = acBought(pid), mine = b[cur];
+    if (lim && mine && mine.q >= lim * 0.9) {
+      const free = l.filter((n) => n !== cur && (!b[n] || b[n].q < lim * 0.5));
+      const left = Math.max(1, Math.round((mine.t0 + 14400 - now) / 60));
+      tips.push('<b>' + esc(cur) + '</b> bought ' + full(mine.q) + ' of ' + full(lim) + ' ' + esc(Engine.name(pid)) + ' (limit resets in ' + T(left) + ').' + (free.length ? ' <b>' + esc(free[0]) + '</b> has room: buy the rest there.' : ' Every account is near the limit.'));
+    }
+    const offs = (Sync.cachedAll().open || []).filter((o) => o.it === pid && acOf(o) !== cur);
+    for (const o of offs) tips.push('<b>' + esc(acOf(o)) + '</b> already has a ' + (o.s === 'b' ? 'buy' : 'sell') + ' offer on ' + esc(Engine.name(pid)) + ' at ' + full(o.p) + '. Don\'t put the same offer on ' + esc(cur) + ': the two would outbid each other. Pick another trade for ' + esc(cur) + '.');
+  }
+  const out = c ? c.outs[0].id : id, p = Engine.price(out), lim = Engine.limit(c ? (c.ins.find((x) => x.id > 0) || {}).id || out : out);
+  if (p && p.vol && lim) {
+    const room = (p.vol * 4) / (lim * 1.5), k = Math.max(1, Math.min(l.length, Math.floor(room)));
+    tips.push(k >= l.length ? 'Room for all ' + l.length + ' accounts: about ' + F(p.vol) + ' trade an hour, enough for each account\'s limit of ' + full(lim) + '.' : 'Use ' + (k === 1 ? 'one account' : k + ' accounts') + ' on this: only about ' + F(p.vol) + ' trade an hour, so more accounts would compete for the same buyers.');
+  }
+  return tips.length ? '<section class="card sacct"><div class="row"><h2>Your accounts</h2>' + avSvg(cur, 22) + '</div>' + tips.map((t) => '<p class="s" style="margin:0">' + t + '</p>').join('') + '</section>' : '';
+}
+// ---- hook into the pages ----
+const _vNowSimple45 = vNowSimple;
+vNowSimple = function () { return acctBar() + acctNudge() + _vNowSimple45(); };
+const _vProfile45 = vProfile;
+vProfile = function () {
+  let h = acctBar() + _vProfile45();
+  if (acMany() && acCur() !== 'all') {
+    const tot = Sync.historyAll().filter((r) => r[1]).reduce((a, r) => a + (r[5] || 0), 0);
+    h = h.replace('<section class="card">', '<button class="acct-tot" data-act="acctSet" data-n="all">All ' + acList().length + ' accounts together: <b class="' + (tot >= 0 ? 'g' : 'r') + '">' + FS(tot) + '</b> · see totals</button><section class="card">');
+  }
+  return h;
+};
+const _vItemSimple45 = vItemSimple;
+vItemSimple = function (key) {
+  const h = _vItemSimple45(key); if (!acMany()) return h;
+  try {
+    const c = key[0] === 'i' ? null : Engine.byKey(key), id = key[0] === 'i' ? +key.slice(1) : c ? c.outs[0].id : +key.slice(1), card = acctTips(id, c);
+    const i = h.indexOf('<section class="card sahead">'); return i < 0 ? h + card : h.slice(0, i) + card + h.slice(i);
+  } catch (e) { console.error(e); return h; }
+};
+// Discover: an item another account already has an offer on goes to the bottom, with a tag
+const _picks45 = picks;
+picks = function (cat) {
+  const list = _picks45(cat); if (!acMany()) return list;
+  const cur = acTrader(), busy = new Map(); for (const o of Sync.cachedAll().open || []) if (acOf(o) !== cur) busy.set(o.it, acOf(o));
+  if (!busy.size) return list;
+  const hit = (x) => cardIds(x.c).some((i) => busy.has(i)), a = [], b = [];
+  for (const x of list) (hit(x) ? b : a).push(x);
+  return a.concat(b);
+};
+const _sRow45 = sRow;
+sRow = function (o) {
+  if (acMany() && o.href && o.href.indexOf('#/item/') === 0) {
+    const key = o.href.slice(7), c = key[0] === 'i' ? null : Engine.byKey(key), ids = c ? cardIds(c) : [+key.slice(1)], cur = acTrader();
+    const who = ((Sync.cachedAll() || {}).open || []).find((x) => ids.includes(x.it) && acOf(x) !== cur);
+    if (who) return _sRow45(o).replace('</div><div class="sr-s">', ' <span class="sbadge swarn">' + esc(acOf(who)) + ' has it</span></div><div class="sr-s">');
+  }
+  return _sRow45(o);
+};
+Object.assign(ACT, {
+  acctMenu: () => { UI.acctOpen = !UI.acctOpen; render(); },
+  acctSet: (el) => { ACC.sel = el.dataset.n; UI.acctOpen = false; acSave(); render(); toast(ACC.sel === 'all' ? 'Showing all accounts added up' : 'Showing ' + ACC.sel); },
+  acctPic: (el) => { const n = acCur(); ACC.pics[n] = Object.assign({}, ACC.pics[n], { av: el.dataset.k }); acSave(); render(); },
+  acctCol: (el) => { const n = acCur(); ACC.pics[n] = Object.assign({}, ACC.pics[n], { c: +el.dataset.i }); acSave(); render(); }
+});
