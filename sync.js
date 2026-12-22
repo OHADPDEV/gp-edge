@@ -11,7 +11,7 @@ const Sync = (() => {
   // The watcher writes /c/<channel>/state and /c/<channel>/hist (one JSON string each). Only your PC can write;
   // reading needs your private channel name, which stays on this phone. A live stream pushes every change here.
   const FB = 'https://coffer-osrs-default-rtdb.europe-west1.firebasedatabase.app';
-  let es = null, esTopic = '', esAlive = 0, histAt = 0, histFetched = 0, sup = null;
+  let es = null, esTopic = '', esAlive = 0, histAt = 0, histFetched = 0, sup = null, hot = null, hotFetched = 0;
   const node = (topic, n) => FB + '/c/' + encodeURIComponent(topic) + (n ? '/' + n : '') + '.json';
   function takeState(str) {
     try { const s = typeof str === 'string' ? JSON.parse(str) : null; if (s && s.v === 1 && (!state || !state.at || s.at >= state.at)) { state = s; lastFetch = Date.now(); localStorage.setItem('gpe-state', JSON.stringify(s)); return true; } } catch (e) { /* ignore a bad message */ }
@@ -21,6 +21,7 @@ const Sync = (() => {
     try { const x = typeof str === 'string' ? JSON.parse(str) : null; if (x && Array.isArray(x.tx) && x.h >= histAt) { hist = x.tx; histAt = x.h; localStorage.setItem('gpe-hist', JSON.stringify({ at: x.h, tx: x.tx })); return true; } } catch (e) { /* ignore */ }
     return false;
   }
+  function takeHot(str) { try { const h = typeof str === 'string' ? JSON.parse(str) : null; if (h && h.at && (!hot || h.at >= hot.at)) { hot = h; if (api.onHot) api.onHot(); } } catch (e) { /* ignore */ } }   // v52: DO NOT MISS from your PC
   function takeSup(str) { try { sup = typeof str === 'string' ? JSON.parse(str) : null; } catch (e) { /* ignore */ } }
   // v42: support box. The message goes to a write-only mailbox; only your PC can read it.
   async function sendSupport(topic, text, route, ver) {
@@ -36,7 +37,8 @@ const Sync = (() => {
       esAlive = Date.now(); let d; try { d = JSON.parse(e.data); } catch (x) { return; }
       let changed = false;
       if (!d || d.path == null) return;
-      if (d.path === '/') { if (d.data) { if (d.data.state) changed = takeState(d.data.state) || changed; if (d.data.hist) changed = takeHist(d.data.hist) || changed; if (d.data.sup) takeSup(d.data.sup); } }
+      if (d.path === '/') { if (d.data) { if (d.data.state) changed = takeState(d.data.state) || changed; if (d.data.hist) changed = takeHist(d.data.hist) || changed; if (d.data.sup) takeSup(d.data.sup); if (d.data.hot) takeHot(d.data.hot); } }
+      else if (d.path === '/hot') takeHot(d.data);
       else if (d.path === '/sup') { takeSup(d.data); if (api.onSup) api.onSup(); }
       else if (d.path === '/state') changed = takeState(d.data);
       else if (d.path === '/hist') changed = takeHist(d.data);
@@ -51,6 +53,7 @@ const Sync = (() => {
     const r = await fetch(node(topic, 'state'), { cache: 'no-store' }); if (!r.ok) throw new Error('firebase ' + r.status);
     const v = await r.json(); if (!v) throw new Error('no data yet');
     takeState(v); lastFetch = Date.now();
+    if (Date.now() - hotFetched > 60000) { hotFetched = Date.now(); try { const h = await fetch(node(topic, 'hot'), { cache: 'no-store' }); if (h.ok) takeHot(await h.json()); } catch (e) { /* ignore */ } }
     if (Date.now() - histFetched > 300000) { histFetched = Date.now(); const h = await fetch(node(topic, 'hist'), { cache: 'no-store' }); if (h.ok) takeHist(await h.json()); }
   }
 
@@ -107,6 +110,6 @@ const Sync = (() => {
   // ntfy.sh does not accept messages sent from other websites (an anti-abuse rule), so commands
   // go through your own GP chat page: the app copies them and opens it, you paste and send.
   const chatUrl = (topic) => SERVER + '/' + encodeURIComponent(topic);
-  const api = { refresh, cached, chatUrl, history, sendSupport, onLive: null, onSup: null, get sup() { return sup; }, get live() { return Date.now() - esAlive < 75000; }, get state() { return state; }, get lastFetch() { return lastFetch; }, get error() { return lastErr; } };
+  const api = { refresh, cached, chatUrl, history, sendSupport, onLive: null, onSup: null, get sup() { return sup; }, get hot() { return hot; }, onHot: null, get live() { return Date.now() - esAlive < 75000; }, get state() { return state; }, get lastFetch() { return lastFetch; }, get error() { return lastErr; } };
   return api;
 })();

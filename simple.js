@@ -1583,3 +1583,85 @@ picks = function (cat, a, b) {
   const r = _picks51c(cat, a, b); if (S.recRank === false || cat !== 'flips') return r;
   return r.filter((x) => !isBulk(x.c)).concat(r.filter((x) => isBulk(x.c)));
 };
+
+// ======================= v52: Coffer's own phone alerts (web push, Coffer logo, no daily limit) =======================
+// The phone makes a private alert address; the app sends it to your PC through the support mailbox (/in, only the PC
+// can read it). The PC encrypts each alert for this phone and sends it; the push service only sees an encrypted blob.
+const PUSHKEY = 'BDT1hdGp--zfHUJVr5a7DAXddx-jAv-yugPApZaRvp9VNX5J_YQMD8siUt7p_fSky3hYT8DnsExtp4gUUj50psI';
+const u8 = (s) => { s = s.replace(/-/g, '+').replace(/_/g, '/'); while (s.length % 4) s += '='; return Uint8Array.from(atob(s), (c) => c.charCodeAt(0)); };
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent);
+const isApp = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+function pushState() {
+  if (!('serviceWorker' in navigator)) return 'none';
+  if (!('PushManager' in window) || typeof Notification === 'undefined') return isIOS() && !isApp() ? 'install' : 'none';
+  if (Notification.permission === 'denied') return 'denied';
+  return UI.pushSub ? 'on' : 'off';
+}
+function checkPushSub() { if (!('serviceWorker' in navigator) || !('PushManager' in window)) return; navigator.serviceWorker.ready.then((r) => r.pushManager.getSubscription()).then((s) => { const was = UI.pushSub; UI.pushSub = !!s; if (was !== UI.pushSub) render(); }).catch(() => {}); }
+setTimeout(checkPushSub, 1500);
+function alertsCard(small) {
+  const st = pushState();
+  const txt = { on: 'On for this ' + (isIOS() ? 'phone' : 'device') + '. Trade alerts come from Coffer, with the Coffer logo.', off: 'Get your trade alerts straight from Coffer, with the Coffer logo and no daily limit.', install: 'On iPhone, alerts work in the Coffer app: tap Share, then Add to Home Screen, and open Coffer from there.', denied: 'Alerts are blocked for Coffer. Turn them on in Settings, Notifications, Coffer.', none: 'This browser cannot get app alerts. Use Coffer from your Home Screen.' }[st];
+  if (small && st !== 'off') return '';
+  const btns = st === 'off' ? '<button class="btn" data-act="pushon">Turn on alerts</button>' : st === 'on' ? '<button class="btn ghost" data-act="pushtest">Send a test</button> <button class="btn ghost" data-act="pushoff">Turn off</button>' : '';
+  return '<section class="card salert"><div class="row"><h2>Phone alerts</h2><span class="tag ' + (st === 'on' ? 'ok' : '') + '">' + (st === 'on' ? 'On' : 'Off') + '</span></div><p class="s" style="margin:0 0 8px">' + txt + '</p>' + (btns ? '<div class="salert-b">' + btns + '</div>' : '') + '</section>';
+}
+const sendBox = (t) => Sync.sendSupport(S.topic, t, '#/settings', APP_V);
+Object.assign(ACT, {
+  pushon: async () => {
+    try {
+      const perm = await Notification.requestPermission(); if (perm !== 'granted') { toast('Alerts not allowed. You can allow them later in your phone settings.'); render(); return; }
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: u8(PUSHKEY) });
+      await sendBox('COFFER-SUB ' + JSON.stringify(Object.assign(sub.toJSON(), { dev: isIOS() ? 'iPhone' : 'PC' })));
+      UI.pushSub = true; toast('Alerts on. Your PC sends a test alert in a few seconds.'); render();
+    } catch (e) { console.error(e); toast('Could not turn alerts on: ' + (e && e.message ? e.message : e)); }
+  },
+  pushoff: async () => {
+    try { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); if (sub) { await sendBox('COFFER-UNSUB ' + sub.endpoint); await sub.unsubscribe(); } UI.pushSub = false; toast('Alerts off for this device.'); render(); }
+    catch (e) { toast('Could not turn alerts off: ' + (e && e.message ? e.message : e)); }
+  },
+  pushtest: async () => { try { const reg = await navigator.serviceWorker.ready, sub = await reg.pushManager.getSubscription(); await sendBox('COFFER-PUSHTEST ' + (sub ? sub.endpoint : '')); toast('Asked your PC for a test alert. It comes in a few seconds.'); } catch (e) { toast('Not sent: ' + (e && e.message ? e.message : e)); } },
+});
+const _vSettings52 = vSettings;
+vSettings = function () { const h = _vSettings52(), i = h.indexOf('<section'); return i < 0 ? h + alertsCard() : h.slice(0, i) + alertsCard() + h.slice(i); };
+const _vNowSimple52 = vNowSimple;
+vNowSimple = function () { let h = _vNowSimple52(); const c = alertsCard(true); if (c) { const i = h.indexOf('<section class="shero"'); h = i < 0 ? h : h.slice(0, i) + c + h.slice(i); } return h; };
+
+// ======================= v52: DO NOT MISS. A gold pop-up for the rare trade your PC found and checked twice =======================
+const HOTSEEN = 'gpe-hot-seen';
+function hotSeen() { try { return JSON.parse(localStorage.getItem(HOTSEEN) || '{}'); } catch (e) { return {}; } }
+function hotNow() { const h = Sync.hot; if (!h || !h.key || h.exp * 1000 < Date.now()) return null; return hotSeen()[h.at] ? null : h; }
+function iconOf(id) {
+  let nm = ''; try { nm = Engine.name(id) || ''; } catch (e) { /* unknown item */ }   /* the Wiki names each picture after the item */
+  return nm ? 'https://oldschool.runescape.wiki/images/' + encodeURIComponent(nm.replace(/ /g, '_')) + '.png' : 'icons/logo-coin.png';
+}
+const hm = (t) => new Date(t * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+function hotClose(open) {
+  const h = Sync.hot, el = document.querySelector('.hotm'); if (h) { const s = hotSeen(); s[h.at] = 1; const ks = Object.keys(s); if (ks.length > 40) delete s[ks[0]]; localStorage.setItem(HOTSEEN, JSON.stringify(s)); }
+  if (el) el.remove(); if (open && h) location.hash = '#/item/' + h.key;
+}
+function showHot(force) {
+  const h = force || hotNow(); if (!h || document.querySelector('.hotm')) return;
+  let c = null; try { c = Engine.byKey(h.key); } catch (e) { /* not in this version */ }
+  const nowPr = c && typeof c.profit === 'number' ? c.profit : null, moved = nowPr != null && nowPr < h.pr * 0.5;
+  const left = Math.max(0, Math.round((h.exp * 1000 - Date.now()) / 60000));
+  const line = (k, v, cls) => '<div class="hotm-l"><span>' + k + '</span><b class="' + (cls || '') + '">' + v + '</b></div>';
+  const el = document.createElement('div'); el.className = 'hotm'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Do not miss: ' + h.n);
+  el.innerHTML = '<div class="hotm-card"><div class="hotm-top">DO NOT MISS</div>' +
+    '<div class="hotm-frame"><img alt="" src="' + iconOf(h.id) + '" onerror="this.onerror=null;this.src=\'icons/logo-coin.png\'"></div>' +
+    '<h2>' + esc(h.n) + '</h2><div class="hotm-pr">' + FS(h.pr) + ' <span>each</span></div><div class="hotm-act">Act now!</div>' +
+    '<div class="hotm-ls">' + line(h.how === 'Make' ? 'Buy the parts for' : 'Buy at', F(h.buy)) + line('Sell at', F(h.sell)) +
+    (h.rush != null ? line('Even buying and selling at once', FS(h.rush), h.rush >= 0 ? 'g' : 'r') : '') + line('Normal profit', FS(h.med)) +
+    line('Checked twice', hm(h.c1) + ' and ' + hm(h.c2)) + line('Trades last hour', String(h.vol)) +
+    (nowPr != null ? line('Coffer right now', FS(nowPr) + ' each', moved ? 'r' : 'g') : '') + '</div>' +
+    (moved ? '<p class="hotm-warn">The price moved since your PC checked. Open it and check before you buy.</p>' : '<p class="hotm-note">Your PC found this, checked it twice and it is still live. Good for about ' + left + ' more min.</p>') +
+    '<div class="hotm-b"><button class="btn" data-hot="open">Open it</button><button class="btn ghost" data-hot="no">Not now</button></div></div>';
+  el.addEventListener('click', (e) => { const b = e.target.closest('[data-hot]'); if (b) hotClose(b.dataset.hot === 'open'); else if (e.target === el) hotClose(false); });
+  document.body.appendChild(el); try { if (navigator.vibrate) navigator.vibrate([120, 60, 120]); } catch (e) { /* no vibration */ }
+  const b = el.querySelector('[data-hot="open"]'); if (b) b.focus();
+}
+Sync.onHot = () => showHot();
+const _render52 = render;
+render = function () { _render52(); try { showHot(); } catch (e) { console.error(e); } };

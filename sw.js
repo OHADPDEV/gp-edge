@@ -1,6 +1,6 @@
 // Coffer offline shell: the app's own files are cached so it opens instantly; prices and your
 // trades always come fresh from the network and are never cached here.
-const CACHE = 'gpe-v51';
+const CACHE = 'gpe-v52';
 const SHELL = ['./', 'index.html', 'app.css', 'engine.js', 'sync.js', 'howto.js', 'night.js', 'app.js', 'simple.js', 'data/recipes.json', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon.png', 'icons/logo-coin.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
@@ -14,6 +14,13 @@ self.addEventListener('fetch', (e) => {
   // no-cache: always ask the server if a file changed (GitHub lets phones reuse files for 10 minutes otherwise)
   e.respondWith(fetch(e.request, { cache: 'no-cache' }).then((r) => { const cp = r.clone(); caches.open(CACHE).then((c) => c.put(e.request, cp)); return r; })
     .catch(() => caches.match(e.request).then((m) => m || caches.match('index.html'))));
+});
+// v52: an alert from your PC (web push, encrypted for this device). Shows with the Coffer logo.
+self.addEventListener('push', (e) => {
+  let d = {}; try { d = e.data ? e.data.json() : {}; } catch (x) { d = { b: e.data ? e.data.text() : '' }; }
+  const opt = { body: d.b || 'New update. Open Coffer to see it.', icon: 'icons/icon-192.png', badge: 'icons/favicon.png', data: { href: d.h || '#/trades' }, timestamp: Date.now() };
+  if (d.g) { opt.tag = d.g; opt.renotify = true; }
+  e.waitUntil(self.registration.showNotification(d.t || 'Coffer', opt));
 });
 // v25: tapping a "Coffer: offer filled" pop-up opens the app on that item
 self.addEventListener('notificationclick', (e) => {
