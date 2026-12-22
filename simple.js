@@ -59,7 +59,7 @@ function vNowSimple() {
   h += hourTiles() + winLossCard();
   // what you are in right now
   h += comboRows();
-  const held = st ? [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.pos && !comboOf(x.id)) : [];
+  const held = st ? [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos && !comboOf(x.id)) : [];
   if (held.length) h += '<section>' + sHead('Your positions', '<a class="s gold" href="#/trades">All trades</a>') + held.slice(0, 6).map((x) => {
     const pz = x.pos; return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) : 'Buy offer waiting', v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
   }).join('') + '</section>';
@@ -343,7 +343,7 @@ function vTradesSimple() {
   h += '<section class="shero"><div class="xs mut">Profit today</div><div class="sbig ' + (s && s.p < 0 ? 'r' : 'g') + '">' + (s ? FS(s.p) : '–') + '</div><div class="s mut">Since reset ' + FS(real) + ' · since ' + sinceTxt() + '</div></section>';
   const ms = missList(); if (ms.length) h += '<section class="needs"><h2>Needs details (' + ms.length + ')</h2>' + ms.map((m) => missCard(m, false)).join('') + '</section>';
   h += comboRows();
-  const ids = [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.pos);
+  const ids = [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos);   // plates and other combo parts without an item id show in the combo rows
   h += '<section>' + sHead('Positions (' + ids.length + ')') + (ids.length ? ids.map((x) => {
     const pz = x.pos, cb = comboOf(x.id);
     return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), badge: cb ? 'part of ' + esc(cb.c.name) : '', s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + (pz.offers.length ? ' · offer open' : '') : 'Buy offer waiting · ' + pz.offers.map((o) => full(o.g || 0) + ' of ' + full(o.q)).join(', '), v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
