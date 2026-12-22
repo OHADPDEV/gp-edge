@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v26';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v27';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -572,9 +572,9 @@ function myTrade(c, id) {
   return { flip: false, bought, left, sellN: c.outs.map((o) => o.label).join(' + '), sell: c.sell, sq: 1, total: c.sell - c.tax - paid - cost, key: c.key, stuckId: c.ins.find((x) => hold[x.id]).id };
 }
 function myTradeCard(t) {
-  if (!t) return '';
+  if (!t || t.total == null) return '';
   const q = (n) => full(Math.round(n * 100) / 100), line = (lbl, x) => '<div class="line s"><span>' + lbl + ' ' + esc(x.n) + ' x' + q(x.q) + '</span><span class="num">' + full(x.at) + (x.offer ? ' <span class="xs mut">your offer</span>' : '') + '</span></div>';
-  return '<section class="card mytrade" aria-label="Your trade"><div class="row"><h2>Your trade</h2><div style="text-align:right"><div class="pf ' + (t.total >= 0 ? 'g' : 'r') + '">' + FS(t.total) + '</div><div class="xs mut">estimated profit after tax</div></div></div>' +
+  return '<section class="card mytrade" aria-label="Your trade"><div class="row"><div><h2>Your trade</h2>' + (t.title ? '<div class="xs mut">making ' + esc(t.title) + '</div>' : '') + '</div><div style="text-align:right"><div class="pf ' + (t.total >= 0 ? 'g' : 'r') + '">' + FS(t.total) + '</div><div class="xs mut">estimated profit after tax</div></div></div>' +
     t.bought.map((x) => line('Bought', x)).join('') + t.left.map((x) => line('Still to buy', x)).join('') +
     '<div class="line s"><span>Then sell ' + esc(t.sellN) + (t.sq > 1 ? ' x' + q(t.sq) : '') + '</span><span class="num">' + full(t.sell) + ' <span class="xs mut">sell at</span></span></div>' +
     '<p class="xs mut" style="margin:0">Uses what you really paid' + (t.left.length ? ', your open buy offer (or the buy-at price) for what is left' : '') + ' and the recommended sell price. Updates with live prices.</p>' +
@@ -1338,7 +1338,8 @@ function vItem(key) {
   let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">' + (p0 ? 'Prices ' + ago(p0.fresh) : '') + '</span>' +
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
   h += '<div class="cols"><div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
-  h += liveCard(id, c ? cardIds(c) : [id]) + myTradeCard(myTrade(c, id)) + tradeHistCard(id);
+  const oc = c ? null : openCombos().find((x) => x.real.some((y) => y.id === id));   // a part of a combo you are making: show that combo's estimate
+  h += liveCard(id, c ? cardIds(c) : [id]) + myTradeCard(oc ? Object.assign(myTrade(oc.c) || {}, { title: oc.c.name }) : myTrade(c, id)) + tradeHistCard(id);
   h += waysCard(id, c ? c.key : 'i' + id);
   if (c && c.risky) h += '<div class="card riskcard"><div class="m" style="font-weight:600">Risky right now</div><ul class="s">' + c.risky.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul><div class="xs mut">Shown after the safe trades in your lists, with this warning.</div></div>';
   if (!p0) return h + '</div>';
