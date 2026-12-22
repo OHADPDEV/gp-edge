@@ -387,3 +387,29 @@ a.item{-webkit-user-drag:none}
 .card.combo .nm{color:var(--tx);text-decoration:none}
 .tag.ok{background:var(--gold);color:var(--bg);font-weight:700}
 .combo-go{padding:9px 11px;border-radius:10px;background:#E2B04A16;border:1px solid #E2B04A66;display:grid;gap:3px}
+/* v29: simple layout (Robinhood style) */
+.shero{display:grid;gap:4px;padding:6px 2px 4px}
+.sbig{font:700 2.5rem/1.05 'Space Grotesk',sans-serif;font-variant-numeric:tabular-nums;letter-spacing:-.5px}
+.sflat{height:1px;background:var(--line);margin:30px 0}
+.sper{display:flex;gap:6px;margin-top:2px}
+.sper button{flex:1;background:none;border:0;border-radius:8px;padding:7px 0;color:var(--mut);font:600 .8rem 'Space Grotesk',sans-serif}
+.sper button.on{background:var(--goldbg);color:var(--gold)}
+.shead{display:flex;justify-content:space-between;align-items:baseline;margin:4px 2px 2px}
+.shead h2{margin:0;font:600 1.05rem 'Space Grotesk',sans-serif}
+.srow{display:flex;align-items:center;gap:10px;padding:12px 4px;border-bottom:1px solid var(--line2);color:var(--tx);text-decoration:none}
+.srow:last-child{border-bottom:0}
+.sr-l{flex:1;min-width:0}
+.sr-t{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr-s{font-size:.76rem;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.ssp{width:64px;height:26px;flex:none}
+.pill{flex:none;min-width:74px;text-align:center;padding:7px 8px;border-radius:8px;font:700 .82rem 'Space Grotesk',sans-serif;font-variant-numeric:tabular-nums;background:var(--s1);color:var(--soft)}
+.pill.up{background:var(--green);color:#0B1A10}.pill.down{background:var(--red);color:#2A0D08}
+.sbadge{font-size:.62rem;font-weight:700;padding:2px 6px;border-radius:10px;background:var(--goldbg);color:var(--gold);vertical-align:middle}
+.sseg{width:100%}.sseg button{flex:1}
+.slist{display:block}
+.stitle h1{font-size:1.6rem}
+.sstats{gap:8px}.sstats .num{font-weight:700;font-size:1rem;overflow-wrap:anywhere}
+.card.sfit{gap:6px}
+.sadv{align-self:center;margin:6px auto 0;display:block}
+body.simple #view{max-width:720px;margin-left:auto;margin-right:auto;width:100%}
+body.simple #view .cols{display:flex;flex-direction:column}

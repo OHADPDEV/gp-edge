@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v28';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v29';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -1049,7 +1049,7 @@ function hist7(id) {
   const k = id + '|1h', c = HCACHE[k];
   if (!c) {
     HCACHE[k] = { loading: true };
-    loadHist(id, '1h').then((d) => { HCACHE[k] = { d, at: Date.now() }; if (['rescue', 'stuck', 'now', 'trades'].includes(UI.route) && !typing()) render(); })
+    loadHist(id, '1h').then((d) => { HCACHE[k] = { d, at: Date.now() }; if (['rescue', 'stuck', 'now', 'trades', 'item', 'discover'].includes(UI.route) && !typing()) render(); })
       .catch((e) => { HCACHE[k] = { err: e.message, at: Date.now() }; });
     return null;
   }
