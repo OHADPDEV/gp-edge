@@ -262,3 +262,24 @@ a.set{color:inherit;text-decoration:none}
 /* v13 part-filled offers */
 .prog{height:6px;border-radius:3px;background:var(--line2);overflow:hidden}.prog span{display:block;height:100%;background:linear-gradient(90deg,#7CB8FF,#E2B04A)}
 .partf{display:flex;flex-direction:column;gap:8px;padding:10px;border:1px dashed var(--gold2,#C99A3B);border-radius:12px;background:#E2B04A0d}
+/* v14 position, missing details, big chance, swipe */
+.pos{display:flex;flex-direction:column;gap:5px;padding:8px 10px;border-radius:10px;background:#ffffff08;border:1px solid var(--line2)}
+.posrow{display:flex;align-items:center;gap:8px}.posrow .prog{flex:1}
+.pt{font:700 .62rem 'Space Grotesk',sans-serif;letter-spacing:.6px;padding:2px 6px;border-radius:5px}.pt.b{background:#7CB8FF22;color:var(--blue)}.pt.s{background:#E2B04A22;color:var(--gold)}
+.poscard{border-color:#7CB8FF55}
+.needs{display:flex;flex-direction:column;gap:8px}
+.misscard{display:flex;flex-direction:column;gap:8px;padding:12px;border:1.5px solid var(--red);border-radius:14px;background:#FF8A7A0d;touch-action:pan-y;will-change:transform}
+.misscard.swr{border-color:var(--green);background:#5BD68A14}.misscard.swl{border-color:#6E3A32;opacity:.6}
+.missf{display:flex;flex-direction:column;gap:8px}
+#misssheet{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + var(--safe-b));width:calc(100% - 24px);max-width:536px;z-index:7;background:var(--bg,#120F0B);border-radius:16px;box-shadow:0 10px 40px #000c;animation:sheetin .25s ease-out}
+@keyframes sheetin{from{transform:translate(-50%,30px);opacity:0}}
+#chance{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + var(--safe-b));width:calc(100% - 24px);max-width:536px;z-index:8;animation:chancein .35s ease-out}
+@keyframes chancein{from{transform:translate(-50%,30px);opacity:0}}
+@media (min-width:900px){#chance{bottom:24px}}
+.chancein{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:linear-gradient(120deg,#F2C764,#E2B04A 60%,#C9902E);box-shadow:0 8px 30px #E2B04A55;touch-action:pan-y}
+.chancein.swr{filter:brightness(1.1)}.chancein.swl{opacity:.5}
+.cz{flex:none;width:34px;height:34px;border-radius:50%;background:#1a140822;display:flex;align-items:center;justify-content:center}.cz svg{width:20px;height:20px;fill:#1a1408}
+.cbtns{flex:none;display:flex;flex-direction:column;align-items:center;gap:2px}
+.btn.dark{background:#1a1408;color:#F2C764;border:0}
+@media (hover:hover) and (pointer:fine){.swipehint{display:none}}
+@media (min-width:900px){#misssheet{bottom:24px}}

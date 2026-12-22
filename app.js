@@ -273,7 +273,7 @@ function pickCard(x) {
   return '<a class="item' + (tag ? ' h-' + tag : '') + flash + '" data-k="' + c.key + '" href="#/item/' + c.key + '">' + head +
     '<div class="row top-al"><div style="min-width:0"><div class="nm">' + esc(finalName(c)) + '</div><div class="s mut clamp1">' + esc(sub) + '</div></div>' +
     '<div style="flex:none;text-align:right"><div class="pf' + (big < 0 ? ' r' : '') + '" data-v="' + Math.round(big) + '">' + FS(big) + '</div><div class="xs mut">' + (each ? 'profit each' : 'for ' + F(Math.max(1, p.amt))) + '</div></div></div>' +
-    rangeBar(c, p, each ? 'each' : 'total') + (S.detail === 'full' ? cardParts(c, p, true) : '') +
+    posBar(posFor(cardIds(c))) + rangeBar(c, p, each ? 'each' : 'total') + (S.detail === 'full' ? cardParts(c, p, true) : '') +
     '<div class="grid3">' + cell(each ? 'Parts cost' : 'Buy at', F(c.cost), '', pc) + cell(each ? 'Sells for' : 'Sell at', F(c.sell)) + third + '</div>' +
     (c.cat === 'combine' ? '<div class="clock">' + ICON.clock + '<span><b style="color:var(--tx)">~' + T(c.t1) + '</b> buy to sell' + (lp ? ' · max ' + lp.n + ' every 4h' : '') + '</span></div>' : '') +
     (warn || safe ? '<div class="tags">' + warn + (warn ? '' : safe) + '</div>' : '') +
@@ -331,7 +331,8 @@ function noTopicCard(what) {
   return '<div class="card"><h2>Connect your phone chat</h2><p class="m soft" style="margin:0;line-height:1.45">' + what + ' comes from the watcher on your PC. Add your ntfy channel name in Settings once.</p><a class="btn" href="#/settings">Open Settings</a></div>';
 }
 
-const wrench = () => nightLink() + favLink() + '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>';
+const searchBar = () => '<label class="search">' + ICON.search + '<span hidden>Search any item</span><input type="search" data-search placeholder="Search any item" value="' + esc(UI.q) + '" autocomplete="off"></label><div id="sug"></div>';
+const wrench = () => '<button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button>' + nightLink() + favLink() + '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>';
 // ---------- profit meters: drag between buying instantly and buying with an offer ----------
 // The main meter moves every item together; each item row has its own meter to fine-tune one piece.
 // Profit each = profit at offer prices - what you pay above the offer price for each item.
@@ -456,7 +457,7 @@ function nightCard(r, i) {
 function vNight() {
   const N = Night.st, cfg = nightCfg();
   Night.ensure(cfg, nightTick);
-  let h = '<div class="top"><div><h1>Overnight</h1>' + liveLine() + '</div><div class="tr">' + wrench() + '</div></div>';
+  let h = '<div class="top"><div><h1>Overnight</h1>' + liveLine() + '</div><div class="tr">' + wrench() + '</div></div>' + searchBar();
   h += '<section class="card nightintro"><div class="row top-al"><div><h2 style="margin:0">Buy low while you sleep</h2><p class="s mut" style="margin:4px 0 0;line-height:1.45">Busy items that dip at night (bots dumping, a quiet market) and come back by morning. Put the buy offers in before bed, sell when you wake up.</p></div><div class="moonbig" aria-hidden="true">' + ICON.moon + '</div></div>' +
     '<div class="grid2"><div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">I go to bed</span><div class="chips">' + [[22, '22:00'], [23, '23:00'], [0, '00:00'], [1, '01:00'], [2, '02:00']].map(([v, l]) => '<button class="chip ' + ((S.bed == null ? 23 : S.bed) === v ? 'on' : '') + '" data-act="bed" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>' +
     '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">I wake up</span><div class="chips">' + [[6, '06:00'], [7, '07:00'], [8, '08:00'], [9, '09:00'], [10, '10:00']].map(([v, l]) => '<button class="chip ' + ((S.wake == null ? 8 : S.wake) === v ? 'on' : '') + '" data-act="wake" data-v="' + v + '">' + l + '</button>').join('') + '</div></div></div></section>';
@@ -472,6 +473,121 @@ function vNight() {
   h += '<p class="note" style="text-align:center">Patterns from recent nights, not a promise. "Worked" means the buy offer would have filled and the morning price sold for a profit after tax. Offer amount is kept to about 15% of what trades overnight so it can really fill.</p>';
   return h;
 }
+// ---------- your position on an item: open offers, what you hold, gain or loss ----------
+function cardIds(c) { return c.ins.map((y) => y.id).filter((i) => i > 0).concat(c.outs.map((o) => o.id)); }
+function posFor(ids) {
+  const st = Sync.cached(); if (!st) return null;
+  const set = new Set(ids), names = new Set(ids.map((i) => Engine.name(i)));
+  const offers = (st.open || []).filter((o) => set.has(o.it)), hold = (st.hold || []).filter((x) => set.has(x.k)), rz = (st.rz || []).filter((r) => names.has(r[0]));
+  if (!offers.length && !hold.length && !rz.length) return null;
+  let held = 0, cost = 0, val = 0, inst = 0;
+  const rows = hold.map((x) => {
+    const p = Engine.price(x.k), each = p ? p.sell - Engine.tax(p.sell) : x.c, now = p ? p.low - Engine.tax(p.low) : x.c;
+    held += x.q; cost += x.q * x.c; val += x.q * each; inst += x.q * now;
+    return { n: x.n, q: x.q, c: x.c, sell: p ? p.sell : null, each, gain: x.q * (each - x.c), now: x.q * (now - x.c) };
+  });
+  return { offers, rows, held, cost, unreal: val - cost, unrealNow: inst - cost, real: rz.reduce((a, r) => a + r[1], 0), rz };
+}
+const gl = (v) => '<span class="' + (v >= 0 ? 'g' : 'r') + '">' + FS(v) + '</span>';
+function offerBar(o) {
+  const b = o.s === 'b', g = o.g || 0;
+  return '<div class="posrow"><span class="pt ' + (b ? 'b' : 's') + '">' + (b ? 'BUYING' : 'SELLING') + '</span><div class="prog"><span style="width:' + Math.min(100, g / o.q * 100).toFixed(1) + '%"></span></div><span class="num xs">' + F(g) + ' / ' + F(o.q) + '</span></div>';
+}
+function posBar(pos) {
+  if (!pos) return '';
+  const bits = [];
+  if (pos.held) bits.push('You hold ' + F(pos.held), gl(pos.unreal) + ' unrealized');
+  if (pos.real) bits.push(gl(pos.real) + ' realized');
+  return '<div class="pos">' + pos.offers.slice(0, 2).map(offerBar).join('') + (bits.length ? '<div class="xs soft">' + bits.join(' · ') + '</div>' : '') + '</div>';
+}
+function posCard(pos) {
+  if (!pos) return '';
+  let h = '<section class="card poscard" aria-label="Your position"><div class="row"><h2>Your position</h2><div style="text-align:right"><div class="pf ' + (pos.unreal + pos.real >= 0 ? 'g' : 'r') + '">' + FS(pos.unreal + pos.real) + '</div><div class="xs mut">realized + unrealized</div></div></div>';
+  h += pos.offers.map((o) => offerBar(o) + '<div class="xs mut" style="margin-top:-4px">' + (o.s === 'b' ? 'Buy' : 'Sell') + ' offer at ' + full(o.p) + ' · placed ' + T((Date.now() / 1000 - o.t) / 60) + ' ago' + (o.src === 'dink' ? ' · RuneLite: exact' : '') + '</div>').join('');
+  h += pos.rows.map((r) => '<div class="line s"><span>' + esc(r.n) + ' x' + full(r.q) + '<br><span class="xs mut">paid ' + full(r.c) + ' each' + (r.sell ? ' · sells ~' + full(r.sell) + ' now' : '') + '</span></span><span class="num" style="text-align:right">' + gl(r.gain) + '<br><span class="xs mut">instant: ' + FS(r.now) + '</span></span></div>').join('');
+  if (pos.held) h += '<div class="grid3"><div class="cell"><div class="k">You paid</div><div class="v m">' + F(pos.cost) + '</div></div><div class="cell"><div class="k">Unrealized</div><div class="v m">' + gl(pos.unreal) + '</div><div class="xs mut">at today\'s sell price, after tax</div></div><div class="cell"><div class="k">Realized</div><div class="v m">' + gl(pos.real) + '</div><div class="xs mut">sold since stats reset</div></div></div>';
+  else if (pos.real) h += '<div class="line s"><span>Realized since stats reset</span><span class="num">' + gl(pos.real) + '</span></div>';
+  return h + '</section>';
+}
+
+// ---------- missing details: pop-up, Trades list, fix or ignore ----------
+function adoptCfg(st) {
+  const c = st && st.cfg; if (!c) return; let ch = false;
+  if (c.stackAt && c.stackAt * 1000 > (S.stackAt || 0)) { S.stack = c.stack; S.stackAt = c.stackAt * 1000; ch = true; }
+  if (c.budgetAt && c.budgetAt * 1000 > (S.budgetAt || 0)) { S.budget = c.budget; S.budgetAt = c.budgetAt * 1000; ch = true; }
+  if (ch) save();
+}
+function missList() {
+  const st = Sync.cached(); if (!st || !st.miss) return [];
+  return st.miss.map((m) => ({ c: m[0], n: m[1], q: m[2], p: m[3], t: m[4] })).filter((m) => !(S.missIgn || []).includes(m.c));
+}
+function missForm(m) {
+  return '<div class="missf"><div class="grid2"><label class="lbl">' + (UI.missTot ? 'Paid in total' : 'Paid each') + '<input class="inp" data-mp inputmode="decimal" placeholder="' + (UI.missTot ? short(m.p * m.q * 0.95) : short(m.p * 0.95)) + '"></label>' +
+    '<div class="chips" style="align-self:end"><button type="button" class="chip ' + (UI.missTot ? '' : 'on') + '" data-act="missTot" data-v="0">Each</button><button type="button" class="chip ' + (UI.missTot ? 'on' : '') + '" data-act="missTot" data-v="1">Total</button></div></div>' +
+    '<div class="btns"><button class="btn small" data-act="missSave" data-c="' + m.c + '">Save</button><button class="btn ghost small" data-act="missEdit" data-c="' + m.c + '">Close</button></div></div>';
+}
+function missCard(m, inSheet) {
+  const editing = UI.missEdit === m.c;
+  return '<div class="misscard" data-swr="missEdit" data-swl="missIgnore" data-c="' + m.c + '"><div class="row top-al"><div style="min-width:0"><div class="xs" style="color:var(--red);font-weight:700;letter-spacing:.5px">MISSING DETAILS</div><div class="nm">' + esc(m.n) + '</div>' +
+    '<div class="s mut">Sold ' + full(m.q) + ' at ' + F(m.p) + ' · ' + ago(Date.now() / 1000 - m.t) + '. What did you pay for them? Until then this profit is not counted.</div></div></div>' +
+    (editing ? missForm(m) : '<div class="btns"><button class="btn small" data-act="missEdit" data-c="' + m.c + '">Edit</button>' + (inSheet ? '<button class="btn ghost small" data-act="missLater" data-c="' + m.c + '">Later</button>' : '') + '<button class="btn danger small" data-act="missIgnore" data-c="' + m.c + '">Ignore</button></div>') +
+    '<div class="xs mut swipehint">Swipe right to edit, left to ignore</div></div>';
+}
+function drawMiss() {
+  let el = $('#misssheet');
+  const m = missList().find((x) => !(S.missSeen || []).includes(x.c) || UI.missEdit === x.c && UI.missSheet);
+  if (!m || UI.route === 'settings') { if (el) el.remove(); UI.missSheet = false; return; }
+  if (!el) { el = document.createElement('div'); el.id = 'misssheet'; document.getElementById('app').appendChild(el); }
+  UI.missSheet = true; el.innerHTML = missCard(m, true);
+}
+function missDone(c) { S.missSeen = (S.missSeen || []).concat([+c]).slice(-60); if (UI.missEdit === +c) UI.missEdit = null; save(); }
+
+// ---------- big chance: a strong trade worth stopping for ----------
+function bigChance() {
+  const bar = Math.max(2.5e6, budget() * 0.005), now = Date.now(), seen = S.chanceSeen || {};
+  let best = null;
+  for (const kind of ['flips', 'combine']) {
+    for (const x of picks(kind).slice(0, 40)) {
+      const c = x.c, p = x.p, tag = x.h ? x.h.tag : '';
+      if (p.total < bar || !(c.instantProfit > 0) || c.t1 > 90 || ['hot', 'crash'].includes(tag) || /tag bad/.test(guardTags(x))) continue;
+      if (seen[c.key] && now - seen[c.key] < 3 * 36e5) continue;
+      if (!best || p.total > best.p.total) best = x;
+    }
+  }
+  return best;
+}
+function drawChance() {
+  let el = $('#chance');
+  const ok = ['now', 'combine', 'flips', 'skilling', 'trades', 'favs'].includes(UI.route) && !UI.missSheet && !(S.pending || []).length;
+  const x = ok ? (UI.chance && !(S.chanceSeen || {})[UI.chance.c.key] ? UI.chance : bigChance()) : null;
+  if (!x) { if (el) el.remove(); UI.chance = null; return; }
+  if (!UI.chance || UI.chance.c.key !== x.c.key) { UI.chance = x; if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) { /* not supported */ } }
+  if (!el) { el = document.createElement('div'); el.id = 'chance'; document.getElementById('app').appendChild(el); }
+  el.innerHTML = '<div class="chancein" data-swr="chanceGo" data-swl="chanceNo" data-k="' + x.c.key + '"><div class="cz">' + ICON.star + '</div><div style="min-width:0;flex:1"><div class="xs" style="font-weight:700;letter-spacing:.5px;color:#1a1408">BIG CHANCE</div><div class="m" style="font-weight:700;color:#1a1408;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(finalName(x.c)) + ' ' + FS(x.p.total) + '</div>' +
+    '<div class="xs" style="color:#3a2c10">Profits even if sold instantly · ~' + T(x.c.t1) + ' · for ' + F(Math.max(1, x.p.amt)) + '</div></div><div class="cbtns"><button class="btn small dark" data-act="chanceGo" data-k="' + x.c.key + '">Look</button><button class="linkbtn" style="color:#3a2c10" data-act="chanceNo" data-k="' + x.c.key + '">Not now</button></div></div>';
+}
+
+// ---------- swipe on phone: right = act, left = ignore ----------
+let SW = null;
+document.addEventListener('touchstart', (e) => {
+  const el = e.target.closest('[data-swl],[data-swr]'); if (!el || e.target.closest('input,textarea,.rs')) return;
+  const t = e.touches[0]; SW = { el, x: t.clientX, y: t.clientY, dx: 0, on: false };
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (!SW) return; const t = e.touches[0], dx = t.clientX - SW.x, dy = t.clientY - SW.y;
+  if (!SW.on) { if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.5) SW.on = true; else if (Math.abs(dy) > 12) { SW = null; return; } else return; }
+  SW.dx = dx; SW.el.style.transform = 'translateX(' + dx + 'px) rotate(' + (dx / 40).toFixed(2) + 'deg)';
+  SW.el.classList.toggle('swr', dx > 70); SW.el.classList.toggle('swl', dx < -70);
+}, { passive: true });
+document.addEventListener('touchend', () => {
+  if (!SW) return; const { el, dx, on } = SW; SW = null;
+  el.style.transition = 'transform .2s'; el.style.transform = '';
+  setTimeout(() => { el.style.transition = ''; el.classList.remove('swr', 'swl'); }, 220);
+  if (!on) return;
+  const act = dx > 90 ? el.dataset.swr : dx < -90 ? el.dataset.swl : null;
+  if (act && ACT[act]) { UI.swiped = Date.now(); ACT[act](el); }
+});
+document.addEventListener('click', (e) => { if (UI.swiped && Date.now() - UI.swiped < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
 // ---------- favourites ----------
 const favLink = () => '<a class="back favlink' + (UI.route === 'favs' ? ' on' : '') + '" href="#/favs" aria-label="Favourites (' + S.favs.length + ')">' + ICON.star + (S.favs.length ? '<span class="cnt">' + S.favs.length + '</span>' : '') + '</a>';
 // small star on cards and trade rows: add or remove without opening the item
@@ -521,7 +637,7 @@ function statsCard() {
   return h;
 }
 function vFavs() {
-  let h = '<div class="top"><div><h1>Favourites</h1>' + liveLine() + '</div><div class="tr"><button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button>' + wrench() + '</div></div>';
+  let h = '<div class="top"><div><h1>Favourites</h1>' + liveLine() + '</div><div class="tr">' + wrench() + '</div></div>' + searchBar() + '';
   h += statsCard();
   const bud = S.useGp ? budget() : Infinity, rows = [], plain = [];
   for (const k of S.favs) {
@@ -762,7 +878,7 @@ function vStuck(id) {
 function vNow() {
   const s = stats(UI.period), m = money(), best = withRanks('now', bestMoves()), st = Sync.cached();
   let h = '<div class="top"><div class="brand"><div class="logo">GP</div><div><h1>GP Edge</h1>' + liveLine() + '</div></div>' +
-    '<div class="tr"><button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button>' + wrench() + '</div></div><div class="cols">' + combosCard(true) + podium(best) + dropsCard();
+    '<div class="tr">' + wrench() + '</div></div>' + searchBar() + '<div class="cols">' + combosCard(true) + podium(best) + dropsCard();
   // profit
   h += '<section class="card" aria-label="Profit"><div class="row"><button class="chip" style="display:flex;align-items:center;gap:6px;background:var(--s0)" data-act="picker" aria-expanded="' + UI.picker + '">' + ICON.cal +
     esc(UI.period === 4 ? UI.from + ' to ' + UI.to : PERIODS[UI.period]) + ICON.chev(UI.picker) + '</button>' +
@@ -826,7 +942,7 @@ function vList(cat) {
   const L = LISTS[cat];
   let h = '<div class="top"><div><h1>' + L.t + '</h1>' + liveLine() + '</div><div class="tr">' + wrench() + '</div></div>' +
     '<p class="s mut" style="margin:0;line-height:1.4">' + L.d + '</p>' +
-    '<label class="search">' + ICON.search + '<span hidden>Search any item</span><input type="search" data-search placeholder="Search any item" value="' + esc(UI.q) + '" autocomplete="off"></label><div id="sug"></div>';
+    searchBar();
   const chipRow = (label, items, cur, act) => '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">' + label + '</span><div class="chips">' + items.map(([v, l]) => '<button class="chip ' + (cur === v ? 'on' : '') + '" data-act="' + act + '" data-v="' + v + '">' + l + '</button>').join('') + '</div></div>';
   const m = money();
   const sw = (act, on, t, d) => '<div class="set"><div><div class="t">' + t + '</div><div class="d">' + d + '</div></div><button class="sw" role="switch" aria-checked="' + on + '" aria-label="' + esc(t) + '" data-act="' + act + '"></button></div>';
@@ -857,6 +973,7 @@ function vItem(key) {
   let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">' + (p0 ? 'Prices ' + ago(p0.fresh) : '') + '</span>' +
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
   h += '<div class="cols"><div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
+  h += posCard(posFor(c ? cardIds(c) : [id]));
   if (!p0) return h + '<div class="err">No recent trades for this item in the live feed.</div></div>';
   if (c) { const pz = Engine.plan(c, S.filt ? S.time : 1440, S.useGp ? budget() : Infinity);
     h += '<section class="card offer" data-k="' + c.key + '" aria-label="Your offers"><div class="row"><h2>Your offers</h2><div style="text-align:right"><div class="pf' + (c.profit < 0 ? ' r' : ' g') + '">' + FS(c.profit) + '</div><div class="xs mut">profit each</div></div></div>' + rangeBar(c, pz, 'each') + cardParts(c, pz, true) +
@@ -926,7 +1043,7 @@ function chart(pts) {
 // ---------- Trades ----------
 function vTrades() {
   const st = Sync.cached(), s = stats(0);
-  let h = '<div class="top"><h1>Trades</h1><div class="tr"><button class="btn small" data-act="add">' + (UI.add ? 'Close' : '+ Add trade') + '</button>' + wrench() + '</div></div>';
+  let h = '<div class="top"><h1>Trades</h1><div class="tr"><button class="btn small" data-act="add">' + (UI.add ? 'Close' : '+ Add trade') + '</button>' + wrench() + '</div></div>' + searchBar();
   if (!S.topic) return h + noTopicCard('Your trade list');
   h += '<div class="grid3"><div class="card" style="padding:9px 10px;gap:2px"><div class="xs mut">Profit today</div><div class="num ' + (s && s.p < 0 ? 'r' : 'g') + '" style="font-weight:700">' + (s ? FS(s.p) : '–') + '</div></div>' +
     '<div class="card" style="padding:9px 10px;gap:2px"><div class="xs mut">GE tax paid</div><div class="num" style="font-weight:700">' + (s ? F(s.tx) : '–') + '</div></div>' +
@@ -934,6 +1051,7 @@ function vTrades() {
   if (UI.add) h += addForm();
   if (!st) return h + '<div class="empty">' + (Sync.error ? 'Could not reach your channel: ' + esc(Sync.error) : 'Waiting for the first update from your PC watcher. It sends one every few minutes.') + '</div>';
   const open = st.open || [], recent = st.recent || [];
+  const ms = missList(); if (ms.length) h += '<section class="needs" aria-label="Needs details"><h2>Needs details (' + ms.length + ')</h2>' + ms.map((m) => missCard(m, false)).join('') + '</section>';
   h += combosCard(false);
   h += '<div class="seg" role="tablist"><button role="tab" class="' + (UI.tradesTab === 'open' ? 'on' : '') + '" data-act="ttab" data-v="open">Open (' + open.length + ')</button><button role="tab" class="' + (UI.tradesTab === 'closed' ? 'on' : '') + '" data-act="ttab" data-v="closed">Recent sales</button></div>';
   const now = Date.now() / 1000;
@@ -965,7 +1083,7 @@ function vTrades() {
   const bl = Object.values(buys);
   if (bl.length) h += '<section class="card" aria-label="Buy limits"><h2>Buy limits (reset 4 hours after buying)</h2>' + bl.map((b) => { const lim = Engine.limit(b.it), left = (b.t + 14400 - now) / 60; return '<div class="set"><div><div class="t">' + esc(b.n) + '</div><div class="d">' + b.q + (lim ? ' of ' + lim : '') + ' used' + (lim ? ' · ' + Math.max(0, lim - b.q) + ' left now' : '') + '</div></div><div style="text-align:right"><div class="num m b" style="font-weight:600">' + (left > 0 ? 'in ' + T(left) : 'ready') + '</div><div class="xs mut">at ' + hhmm(b.t + 14400) + '</div></div></div>'; }).join('') + '</section>';
   if ((st.hold || []).length) h += '<section class="card" aria-label="What you hold"><h2>What you hold</h2>' + st.hold.map((x) => '<div class="set"><div><div class="t">' + esc(x.n) + '</div><div class="num s soft">' + (Math.round(x.q * 100) / 100) + ' · avg ' + F(x.c) + '</div></div><div style="display:flex;align-items:center;gap:4px;flex:none">' + qstar('f' + x.k) + '<a class="btn ghost small" href="#/stuck/' + x.k + '">Stuck?</a></div></div>').join('') + '<p class="note" style="margin:0">When these sell, I close them with the profit and add it to your total. Only bought part of a set, or something will not sell? Tap Stuck? and I will tell you the best way out.</p></section>';
-  h += '<p class="note" style="text-align:center">Updated ' + (st.at ? ago(now - st.at) : '–') + ' from your PC. RuneLite trades are exact; phone trades are watched against live prices and marked "likely" until you collect.</p>';
+  h += '<p class="note" style="text-align:center">' + (st.since ? 'Stats since ' + new Date(st.since * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '. ' : '') + 'Updated ' + (st.at ? ago(now - st.at) : '–') + ' from your PC. RuneLite trades are exact; phone trades are watched against live prices and marked "likely" until you collect.</p>';
   return h;
 }
 function partForm(o) {
@@ -1049,7 +1167,7 @@ function vSettings() {
 function render() {
   const v = $('#view');
   const fn = { now: vNow, combine: () => vList('combine'), flips: () => vList('flips'), skilling: () => vList('skilling'), item: () => vItem(UI.arg), trades: vTrades, favs: vFavs, night: vNight, settings: vSettings, stuck: () => vStuck(+UI.arg), rescue: () => vRescue(UI.arg) }[UI.route] || vNow;
-  try { v.innerHTML = fn(); initSliders(); rollNumbers(); UI.fresh = false; } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
+  try { v.innerHTML = fn(); initSliders(); rollNumbers(); UI.fresh = false; drawMiss(); drawChance(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
   const navOn = UI.route === 'item' ? ((Engine.byKey(UI.arg) || {}).cat || '') : ['stuck', 'rescue'].includes(UI.route) ? 'trades' : UI.route;
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === navOn));
   if (['combine', 'flips', 'skilling'].includes(UI.route) && UI.q) showSug();
@@ -1137,6 +1255,18 @@ const ACT = {
   goItem: (el) => { location.hash = '#/item/i' + el.dataset.id; },
   add: () => { UI.add = UI.add ? null : { q: 1 }; render(); },
   side: (el) => { UI.side = el.dataset.v; readAdd(); render(); },
+  missEdit: (el) => { const c = +el.dataset.c; UI.missEdit = UI.missEdit === c ? null : c; UI.missTot = false; render(); const i = $('[data-mp]'); if (i) i.focus(); },
+  missLater: (el) => { missDone(el.dataset.c); toast('Kept in Trades with a red border until you fill it in.'); render(); },
+  missIgnore: (el) => { const c = +el.dataset.c; S.missIgn = (S.missIgn || []).concat([c]).slice(-60); missDone(c); sendCmd('ignore ' + c, null, true); toast('Ignored. It stays out of your profit total.'); render(); },
+  missTot: (el) => { UI.missTot = el.dataset.v === '1'; render(); },
+  missSave: (el) => {
+    const c = +el.dataset.c, m = missList().find((x) => x.c === c); if (!m) return;
+    const v = parseGp(($('[data-mp]') || {}).value || ''); if (!v) return toast('Type what you paid, like 9000 or 54m.');
+    const total = UI.missTot ? v : v * m.q;
+    S.missIgn = (S.missIgn || []).concat([c]).slice(-60); missDone(c); sendCmd('cost ' + c + ' total ' + Math.round(total), null, true); toast('Saved. The profit is added once your PC confirms.'); render();
+  },
+  chanceGo: (el) => { const k = el.dataset.k; S.chanceSeen = Object.assign(S.chanceSeen || {}, { [k]: Date.now() }); save(); UI.chance = null; location.hash = '#/item/' + k; },
+  chanceNo: (el) => { const k = el.dataset.k, now = Date.now(), cs = S.chanceSeen || {}; for (const x in cs) if (now - cs[x] > 864e5) delete cs[x]; cs[k] = now; S.chanceSeen = cs; save(); UI.chance = null; render(); },
   tot: (el) => { readAdd(); UI.tot = el.dataset.v === '1'; render(); },
   partOpen: (el) => { UI.partOf = UI.partOf === +el.dataset.i ? null : +el.dataset.i; render(); },
   partSave: (el) => {
@@ -1215,12 +1345,13 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const t = e.target;
   if (t.matches('[data-ui]')) { UI[t.dataset.ui] = t.value; render(); }
-  if (t.matches('[data-act-change=stack]')) { const v = parseGp(t.value); if (v != null) { S.stack = v; S.stackAt = Date.now(); save(); UI.editStack = false; render(); toast('GP stack saved.'); } else toast('Type it like 250m or 1.2b.'); }
+  if (t.matches('[data-act-change=stack]')) { const v = parseGp(t.value); if (v != null) { S.stack = v; S.stackAt = Date.now(); save(); if (S.topic) sendCmd('set stack ' + Math.round(v)); UI.editStack = false; render(); toast('GP stack saved.'); } else toast('Type it like 250m or 1.2b.'); }
   if (t.matches('[data-gp]')) {
     const k = t.dataset.gp, raw = t.value.trim().toLowerCase();
     const v = k === 'maxLoss' && (raw === 'any' || raw === '') ? 1e15 : parseGp(raw);
     if (v == null && !(k === 'stack' || k === 'keep')) { toast('Type it like 200k, 2m or 1.5b.'); return; }
-    if (k === 'stack') { S.stack = v || 0; S.stackAt = Date.now(); } else S[k] = v || 0;
+    if (k === 'stack') { S.stack = v || 0; S.stackAt = Date.now(); if (S.topic && v) sendCmd('set stack ' + Math.round(v)); } else S[k] = v || 0;
+    if (k === 'budget') S.budgetAt = Date.now();
     save(); if (watcherSet[k] && S.topic) sendCmd(watcherSet[k]()); toast('Saved.');
   }
   if (t.matches('[data-set]')) {
@@ -1250,6 +1381,7 @@ async function refreshSync(force) {
   const before = Sync.state && Sync.state.at;
   await Sync.refresh(S.topic);
   const st = Sync.state;
+  try { adoptCfg(st); } catch (e) { console.error(e); }
   try { celebrateSales(st); } catch (e) { console.error(e); }
   if (st && st.reply && st.reply.t > UI.lastReply && UI.lastReply) toast(st.reply.msg.slice(0, 160));
   if (st && st.reply) UI.lastReply = st.reply.t;
