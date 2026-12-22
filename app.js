@@ -1146,6 +1146,7 @@ function vItem(key) {
       '<p class="note" style="margin:0">Based on ' + full((R.buy ? R.buy.n : 0) + (R.sell ? R.sell.n : 0)) + ' trades. The middle 70% of trades, so one odd trade is left out.</p>';
   }
   h += '</section>';
+  h += histCard(id);
   if (c) {
     const p = Engine.plan(c, S.time, budget());
     h += '<section class="card" aria-label="How long it takes"><div class="row"><h2>How long it takes</h2><span class="num gold" style="font-weight:700">~' + T(c.t1) + '</span></div>' +
@@ -1188,6 +1189,57 @@ function chart(pts) {
   return '<svg class="chart" viewBox="0 0 ' + W + ' ' + Hh + '" height="' + Hh + '" role="img" aria-label="Price chart"><line x1="0" y1="8" x2="' + W + '" y2="8" stroke="#2E261D" stroke-dasharray="3 4"/><line x1="0" y1="' + (Hh - 8) + '" x2="' + W + '" y2="' + (Hh - 8) + '" stroke="#2E261D" stroke-dasharray="3 4"/>' +
     '<polyline points="' + line('avgHighPrice') + '" fill="none" stroke="#E2B04A" stroke-width="2" stroke-linejoin="round"/><polyline points="' + line('avgLowPrice') + '" fill="none" stroke="#7CB8FF" stroke-width="2" stroke-linejoin="round"/>' +
     '<text x="2" y="20" fill="#9A8E78" font-size="10">' + F(mx) + '</text><text x="2" y="' + (Hh - 12) + '" fill="#9A8E78" font-size="10">' + F(mn) + '</text></svg>';
+}
+
+// ---------- price history: 24h, 1 week, 1 month, 1 year, all time ----------
+// Real trade prices from the Wiki price feed (up to 1 year); all time = the Wiki's long-run GE price history.
+const HRANGE = [['24h', '5m', 86400], ['1 week', '1h', 7 * 86400], ['1 month', '6h', 30 * 86400], ['1 year', '24h', 365 * 86400], ['All time', 'all', 0]];
+const HCACHE = {};
+async function loadHist(id, step) {
+  if (step === 'all') {
+    const r = await fetch('https://api.weirdgloop.org/exchange/history/osrs/all?id=' + id);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json(), a = j[String(id)] || [];
+    return a.map((x) => ({ timestamp: Math.round(x.timestamp / 1000), avgHighPrice: x.price, avgLowPrice: null, guide: true }));
+  }
+  return await Engine.series(id, step);
+}
+function histCard(id) {
+  const i = UI.hr == null ? 3 : UI.hr, [label, step, span] = HRANGE[i], k = id + '|' + step, c = HCACHE[k];
+  if (!c) { HCACHE[k] = { loading: true }; loadHist(id, step).then((d) => { HCACHE[k] = { d, at: Date.now() }; if (UI.route === 'item') render(); }).catch((e) => { HCACHE[k] = { err: e.message, at: Date.now() }; if (UI.route === 'item') render(); }); }
+  else if (c.at && Date.now() - c.at > (step === '5m' ? 3e5 : 36e5)) delete HCACHE[k];   // refresh old data next time
+  let h = '<section class="card hist" aria-label="Price history"><div class="row"><h2>Price history</h2><span class="xs mut">' + (step === 'all' ? 'GE price, daily' : 'real trades') + '</span></div>' +
+    '<div class="seg in hseg">' + HRANGE.map((r, j) => '<button class="' + (j === i ? 'on' : '') + '" data-act="hrange" data-i="' + j + '">' + r[0] + '</button>').join('') + '</div>';
+  const cc = HCACHE[k];
+  if (!cc || cc.loading) return h + '<p class="note">Loading ' + label + ' of prices…</p></section>';
+  if (cc.err) return h + '<div class="err">Price history did not load: ' + esc(cc.err) + '</div></section>';
+  const now = Date.now() / 1000, pts = cc.d.filter((x) => (x.avgHighPrice || x.avgLowPrice) && (!span || now - x.timestamp <= span + 3600));
+  if (pts.length < 2) return h + '<div class="stale">' + ICON.warn + '<div>Too few trades in the last ' + label + ' to draw a chart. Try a longer range.</div></div></section>';
+  return h + histChart(pts, step) + '</section>';
+}
+function histChart(pts, step) {
+  // thin out very long series so the phone stays fast
+  const v = pts.length > 700 ? pts.filter((_, j) => j % Math.ceil(pts.length / 700) === 0 || j === pts.length - 1) : pts;
+  const val = (x) => x.avgHighPrice && x.avgLowPrice ? (x.avgHighPrice + x.avgLowPrice) / 2 : x.avgHighPrice || x.avgLowPrice;
+  let mn = Infinity, mx = -Infinity; pts.forEach((x) => { for (const p of [x.avgHighPrice, x.avgLowPrice]) if (p) { if (p < mn) mn = p; if (p > mx) mx = p; } });
+  const sp = mx - mn || 1, t0 = v[0].timestamp, t1 = v[v.length - 1].timestamp, ts = t1 - t0 || 1, W = 340, Hh = 150, top = 10, bot = 22;
+  const X = (t) => ((t - t0) / ts * W).toFixed(1), Y = (p) => (top + (1 - (p - mn) / sp) * (Hh - top - bot)).toFixed(1);
+  const line = (f) => v.filter((x) => x[f]).map((x) => X(x.timestamp) + ',' + Y(x[f])).join(' ');
+  const fmtD = (t) => { const d = new Date(t * 1000); return step === '5m' ? d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : step === 'all' || step === '24h' ? d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit' }) : d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); };
+  let hiP = null, loP = null; for (const x of pts) { const a = val(x); if (!hiP || a > val(hiP)) hiP = x; if (!loP || a < val(loP)) loP = x; }
+  const first = val(pts[0]), last = val(pts[pts.length - 1]), ch = first ? (last - first) / first * 100 : 0;
+  const guide = step === 'all';
+  const svg = '<svg class="chart hchart" viewBox="0 0 ' + W + ' ' + Hh + '" preserveAspectRatio="none" role="img" aria-label="Price history chart">' +
+    [0, 0.5, 1].map((q) => '<line x1="0" x2="' + W + '" y1="' + (top + q * (Hh - top - bot)).toFixed(1) + '" y2="' + (top + q * (Hh - top - bot)).toFixed(1) + '" stroke="#2E261D" stroke-dasharray="3 4"/>').join('') +
+    (guide ? '' : '<polyline points="' + line('avgLowPrice') + '" fill="none" stroke="#7CB8FF" stroke-width="1.6" stroke-linejoin="round"/>') +
+    '<polyline points="' + line('avgHighPrice') + '" fill="none" stroke="#E2B04A" stroke-width="1.8" stroke-linejoin="round"/>' +
+    '<text x="3" y="' + (top + 10) + '" fill="#9A8E78" font-size="10">' + F(mx) + '</text><text x="3" y="' + (Hh - bot - 3) + '" fill="#9A8E78" font-size="10">' + F(mn) + '</text>' +
+    '<text x="2" y="' + (Hh - 6) + '" fill="#9A8E78" font-size="10">' + fmtD(t0) + '</text><text x="' + (W / 2) + '" y="' + (Hh - 6) + '" fill="#9A8E78" font-size="10" text-anchor="middle">' + fmtD(t0 + ts / 2) + '</text><text x="' + (W - 2) + '" y="' + (Hh - 6) + '" fill="#9A8E78" font-size="10" text-anchor="end">' + fmtD(t1) + '</text></svg>';
+  const dl = (x) => new Date(x.timestamp * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) + (step === '5m' || step === '1h' ? ' ' + new Date(x.timestamp * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' }) : '');
+  return svg + '<div style="display:flex;gap:14px;font-size:.75rem" class="soft">' + (guide ? '<span><span class="leg" style="background:var(--gold)"></span>GE guide price (daily)</span>' : '<span><span class="leg" style="background:var(--gold)"></span>Instant buy</span><span><span class="leg" style="background:var(--blue)"></span>Instant sell</span>') + '</div>' +
+    '<div class="grid2"><div class="cell"><div class="k">Change</div><div class="v m ' + (ch >= 0 ? 'g' : 'r') + '">' + (ch >= 0 ? '+' : '') + ch.toFixed(1) + '%</div><div class="xs mut">' + F(first) + ' → ' + F(last) + '</div></div>' +
+    '<div class="cell"><div class="k">Range</div><div class="v m">' + F(val(loP)) + ' – ' + F(val(hiP)) + '</div><div class="xs mut">low ' + dl(loP) + '<br>high ' + dl(hiP) + '</div></div></div>' +
+    (guide ? '<p class="note" style="margin:0">All time is the official GE guide price, one point per day since ' + new Date(pts[0].timestamp * 1000).getFullYear() + '. It moves slower than real trades.</p>' : '');
 }
 
 // ---------- Trades ----------
@@ -1403,6 +1455,7 @@ const ACT = {
   fav: (el) => { const k = el.dataset.k, i = S.favs.indexOf(k); if (i >= 0) S.favs.splice(i, 1); else S.favs.push(k); save(); render(); toast(i >= 0 ? 'Removed from favourites' : 'Added to favourites'); },
   hide: (el) => { const k = el.dataset.k; if (!S.hidden.includes(k)) S.hidden.push(k); save(); toast('Hidden. Show it again in Settings, My data.'); ACT.back(); },
   range: (el) => { UI.range = +el.dataset.i; render(); },
+  hrange: (el) => { UI.hr = +el.dataset.i; render(); },
   goItem: (el) => { location.hash = '#/item/i' + el.dataset.id; },
   add: () => { UI.add = UI.add ? null : { q: 1 }; render(); },
   side: (el) => { UI.side = el.dataset.v; readAdd(); render(); },
