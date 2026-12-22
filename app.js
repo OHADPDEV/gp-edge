@@ -26,6 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
+const APP_V = 'gpe-v21';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -1362,7 +1363,7 @@ function vSettings() {
   h += '<section class="card" aria-label="My data"><h2>My data</h2>' +
     '<div class="set"><div><div class="t">Export my sales</div><div class="d">Spreadsheet file (CSV) of recent sales and daily totals</div></div><button class="btn ghost small" data-act="export">Export</button></div>' +
     '<div class="set"><div><div class="t">Hidden items (' + S.hidden.length + ')</div><div class="d">' + (S.hidden.length ? S.hidden.map((k) => esc((Engine.byKey(k) || { name: Engine.name(+k.slice(1)) }).name)).join(', ') : 'Items you hid never show in picks') + '</div></div>' + (S.hidden.length ? '<button class="btn ghost small" data-act="unhide">Show all</button>' : '') + '</div>' +
-    '<p class="note" style="margin:0">Prices: OSRS Wiki live feed (checked every minute while open). Realistic prices use the last hour of trades. Prices older than 20 min are left out of picks. Fan-made, not made or endorsed by Jagex.</p></section></div>';
+    '<p class="note" style="margin:0"><b>App version ' + APP_V.replace('gpe-', '') + '</b>. Prices: OSRS Wiki live feed (checked every minute while open). Realistic prices use the last hour of trades. Prices older than 20 min are left out of picks. Fan-made, not made or endorsed by Jagex.</p></section></div>';
   return h;
 }
 
@@ -1606,4 +1607,19 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) { re
   route();
   refreshSync(true);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  // iPhone keeps a Home Screen app paused instead of restarting it: check for a new version every time it comes back
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(true); });
+  setInterval(() => checkUpdate(false), 15 * 60 * 1000);
 })();
+// ---------- updates ----------
+async function checkUpdate(onOpen) {
+  try {
+    const t = await (await fetch('sw.js?u=' + Date.now(), { cache: 'no-store' })).text();
+    const m = t.match(/const CACHE = '([^']+)'/); if (!m || m[1] === APP_V) return;
+    if (navigator.serviceWorker) { const r = await navigator.serviceWorker.getRegistration(); if (r) r.update(); }
+    const busy = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    const tried = sessionStorage.getItem('gpe-upd') === m[1];   // reload once per new version, never in a loop
+    if (onOpen && !busy && !tried) { sessionStorage.setItem('gpe-upd', m[1]); location.reload(); return; }   // just opened: load the new version straight away
+    if (!document.getElementById('upd')) { const b = document.createElement('button'); b.id = 'upd'; b.className = 'updbar'; b.textContent = 'New version ready, tap to update'; b.onclick = () => location.reload(); document.getElementById('app').appendChild(b); }
+  } catch (e) { /* offline: try again later */ }
+}
