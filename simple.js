@@ -1275,3 +1275,26 @@ showSug = function () {
     .sort((a, b) => (b.mine - a.mine) || (b.vol - a.vol)).slice(0, 8);
   box.innerHTML = res.length ? '<div class="sug">' + res.map((r) => '<button data-act="goItem" data-id="' + r.id + '">' + esc(r.name) + (r.mine ? ' <span class="sbadge">yours</span>' : '') + (r.sell ? ' <span class="xs mut">' + F(r.sell) + '</span>' : '') + '</button>').join('') + '</div>' : (UI.q.length >= 2 ? '<p class="note">No item found.</p>' : '');
 };
+
+// ======================= v48: say exactly what to buy and do; rare items (Torva) shown with an old-price warning =======================
+const _howTo48 = howTo;
+howTo = function (c) {
+  if (!c || c.kind === 'flip' || c.cat === 'skilling' || c.type === 'disassembly') return _howTo48(c);
+  const parts = [...new Set(c.ins.filter((x) => !x.rune).map((x) => Engine.name(x.id) + (x.comp ? ' (for its ' + (x.comp === 'A' ? 'Armadylean plates' : x.comp === 'B' ? 'Bandosian components' : 'crystal shards') + ')' : '') + (x.qty > 1 && !x.comp ? ' x' + x.qty : '')))].join(' + ');
+  const out = Engine.name(c.outs[0].id);
+  if (c.type === 'ge_set') return 'Buy ' + parts + ', swap them for the set at a GE clerk, sell the ' + out;
+  let step = '';
+  try {
+    const g = typeof HOW !== 'undefined' && typeof howKey === 'function' ? HOW[howKey(c)] : null, w = out.toLowerCase().replace(/\(.*\)/g, '').trim().split(' ');
+    if (g && g.steps) step = g.steps.find((s) => w.some((x) => x.length > 3 && s.toLowerCase().includes(x))) || (g.steps.length === 1 ? g.steps[0] : '');
+  } catch (e) { step = ''; }
+  return 'Buy ' + parts + '. ' + (step ? step.replace(/^[^:]{1,40}: /, '').replace(/^./, (m) => m.toUpperCase()) : 'Combine them' + (c.req ? ' (' + c.req + ')' : '')) + (/\.$/.test(step) ? '' : '.') + ' Sell the ' + out + '.';
+};
+// list rows: a combo whose price is old says so
+const _sRow48 = sRow;
+sRow = function (o) {
+  let h = _sRow48(o);
+  if (!o.href || !/^#\/item\/r\d+$/.test(o.href)) return h;
+  try { const c = Engine.byKey(o.href.slice(7)); if (c && c.ageMin >= 60) h = h.replace('<div class="sr-s">', '<div class="sr-lim"><span class="soff old">last trade ' + T(Math.round(c.ageMin)) + ' ago</span></div><div class="sr-s">'); } catch (e) { console.error(e); }
+  return h;
+};

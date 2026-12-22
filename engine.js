@@ -151,16 +151,18 @@ const Engine = (() => {
       finishNow: sell - taxE - costHigh, fee: r.fee || 0, playEach, req: r.lv || '', how: r.hw || '', act: r.k,
       cost, costHigh, sell, tax: taxE, profit, instantProfit: instant - cost, stuck: Math.max(0, stuck),
       worst: cost - outs.reduce((a, o) => a + (o.p.floor - tax(o.p.floor, o.id)) * o.qty, 0),
-      risky: r.k > 0 ? null : riskWhy(ins.some(x => x.p.chase && x.cost > cost * 0.25), outs.some(o => o.p.fall), sell - taxE - cost, cost - outs.reduce((a, o) => a + (o.p.floor - tax(o.p.floor, o.id)) * o.qty, 0), cost > 0 ? (sell - taxE - cost) / cost : 0),
+      risky: r.k > 0 ? null : oldWhy(maxAge, riskWhy(ins.some(x => x.p.chase && x.cost > cost * 0.25), outs.some(o => o.p.fall), sell - taxE - cost, cost - outs.reduce((a, o) => a + (o.p.floor - tax(o.p.floor, o.id)) * o.qty, 0), cost > 0 ? (sell - taxE - cost) / cost : 0)),
       safe: instant - cost > 0, rate: isFinite(rate) ? rate : 0, limit: isFinite(lim) ? lim : 0,
       t1: buyMin + craftMin + sellMin, buyMin, sellMin, craftMin, slots: ins.length,
-      vol: Math.min(...outs.map(o => o.p.vol)), ageMin: maxAge / 60, hidden: maxAge > 7200,
+      vol: Math.min(...outs.map(o => o.p.vol)), ageMin: maxAge / 60, hidden: maxAge > 21600,   /* v48: rare items (Torva) trade every few hours: show them up to 6 hours old, flagged as riskier */
       members: ins.concat(outs).some(x => members(x.id))
     };
   }
 
   // Why a trade could lose (empty = passes every check). Rules picked by a 15-day backtest:
   // old rules won 71% of fast flips, these win 88% and cut big losses by more than half.
+  // v48: a price older than 2 hours may have moved: still shown, but as riskier, with the reason
+  const oldWhy = (age, w) => (age > 7200 ? (w || []).concat(['the last trade was ' + Math.round(age / 3600) + 'h ago: check the price first']) : w);
   function riskWhy(chase, fall, profit, worst, roi) {
     const w = [];
     if (chase) w.push('price just jumped, you would buy at the top');
