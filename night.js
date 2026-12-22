@@ -1,4 +1,4 @@
-// GP Edge overnight finder.
+// Coffer overnight finder.
 // Learns from the OSRS Wiki's hourly price history (about 15 days) which busy items dip while most
 // players sleep (bots dumping, quiet market) and come back up by morning. For each item it finds a
 // buy price that would have filled on most recent nights and the morning price that sold above it.

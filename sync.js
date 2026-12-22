@@ -1,4 +1,4 @@
-// GP Edge <-> your PC watcher, through your private ntfy channel.
+// Coffer <-> your PC watcher, through your private ntfy channel.
 //   <channel>        : chat lines (the app sends "!..." lines: the watcher acts without a reply notification)
 //   <channel>-state  : the watcher posts your open offers, recent sales, daily totals and holdings here
 // The channel name is kept only on this phone (localStorage), never in the app's files.

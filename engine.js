@@ -1,4 +1,4 @@
-// GP Edge price engine.
+// Coffer price engine.
 // Live prices: OSRS Wiki real-time prices API (https://prices.runescape.wiki), fed by RuneLite players.
 //   latest = last instant-buy (high) and instant-sell (low) price of every item
 //   5m = average prices of the last 5 minutes (freshest realistic price, refreshed every minute)

@@ -1,6 +1,6 @@
 {
-  "name": "GP Edge",
-  "short_name": "GP Edge",
+  "name": "Coffer",
+  "short_name": "Coffer",
   "description": "Grand Exchange helper: live prices, realistic flips and your trades.",
   "start_url": "./#/now",
   "scope": "./",

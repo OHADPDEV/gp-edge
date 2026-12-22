@@ -1,4 +1,4 @@
-// GP Edge: screens, settings and wiring. Plain JavaScript, no build step.
+// Coffer: screens, settings and wiring. Plain JavaScript, no build step.
 'use strict';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v21';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v22';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -1026,7 +1026,7 @@ function vStuck(id) {
 // ---------- Now ----------
 function vNow() {
   const s = stats(UI.period), m = money(), best = withRanks('now', bestMoves()), st = Sync.cached();
-  let h = '<div class="top"><div class="brand"><div class="logo">GP</div><div><h1>GP Edge</h1>' + liveLine() + '</div></div>' +
+  let h = '<div class="top"><div class="brand"><img class="logo" src="icons/logo-coin.png" alt=""><div><h1>Coffer</h1>' + liveLine() + '</div></div>' +
     '<div class="tr">' + wrench() + '</div></div>' + searchBar() + '<div class="cols">' + homePositions() + '<div class="homenotes">' + combosCard(true) + '</div>' + podium(best) + dropsCard();
   // profit
   h += '<section class="card" aria-label="Profit"><div class="row"><button class="chip" style="display:flex;align-items:center;gap:6px;background:var(--s0)" data-act="picker" aria-expanded="' + UI.picker + '">' + ICON.cal +
@@ -1311,9 +1311,9 @@ function addForm() {
 function vSettings() {
   const st = Sync.cached(), standalone = window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const steps = [
-    { ok: standalone || S.done.home, t: 'Add to Home Screen', s: standalone ? 'Done' : 'Open in Safari to do this', how: ['Open this page in Safari', 'Tap Share, then Add to Home Screen', 'Open GP Edge from the new icon'], btn: 'home' },
-    { ok: !!S.done.ntfy, t: 'Alerts on your phone', s: S.done.ntfy ? 'Done' : 'Alerts come through the free ntfy app', how: ['Install ntfy from the App Store', 'Tap +, add your channel, allow notifications', 'Bought, sold and stuck alerts then ring even when GP Edge is closed'], btn: 'ntfy' },
-    { ok: !!(S.topic && st), t: 'Phone chat channel', s: S.topic ? (st ? 'Connected · last update ' + ago(Date.now() / 1000 - st.at) : 'Added, waiting for your PC') : 'Not added yet', how: ['Type your channel name below (the same one as in the ntfy app)', 'GP Edge then shows your trades and profit', 'Your channel name stays only on this phone'] },
+    { ok: standalone || S.done.home, t: 'Add to Home Screen', s: standalone ? 'Done' : 'Open in Safari to do this', how: ['Open this page in Safari', 'Tap Share, then Add to Home Screen', 'Open Coffer from the new icon'], btn: 'home' },
+    { ok: !!S.done.ntfy, t: 'Alerts on your phone', s: S.done.ntfy ? 'Done' : 'Alerts come through the free ntfy app', how: ['Install ntfy from the App Store', 'Tap +, add your channel, allow notifications', 'Bought, sold and stuck alerts then ring even when Coffer is closed'], btn: 'ntfy' },
+    { ok: !!(S.topic && st), t: 'Phone chat channel', s: S.topic ? (st ? 'Connected · last update ' + ago(Date.now() / 1000 - st.at) : 'Added, waiting for your PC') : 'Not added yet', how: ['Type your channel name below (the same one as in the ntfy app)', 'Coffer then shows your trades and profit', 'Your channel name stays only on this phone'] },
     { ok: !!(st && (st.open || []).concat(st.recent || []).some((x) => x.src === 'dink' || x.e === false)), t: 'RuneLite exact trades', s: 'Dink sends your GE trades to the PC watcher', how: ['RuneLite, Dink settings, Grand Exchange', 'Set Min Value to 0', 'Webhook box: http://localhost:8765/dink'] },
     { ok: !!S.done.win, t: 'Start with Windows', s: S.done.win ? 'Done' : 'Alerts stop if the PC restarts until this is on', how: ['Ask Claude to turn on autostart for the watcher', 'It then starts by itself, hidden'], btn: 'win' }
   ];

@@ -1,8 +1,8 @@
-// GP Edge offline shell: the app's own files are cached so it opens instantly; prices and your
+// Coffer offline shell: the app's own files are cached so it opens instantly; prices and your
 // trades always come fresh from the network and are never cached here.
-const CACHE = 'gpe-v21';
+const CACHE = 'gpe-v22';
 const SHELL = ['./', 'index.html', 'app.css', 'engine.js', 'sync.js', 'howto.js', 'night.js', 'app.js', 'data/recipes.json', 'manifest.webmanifest',
-  'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon.png'];
+  'icons/icon-192.png', 'icons/apple-touch-icon.png', 'icons/favicon.png', 'icons/logo-coin.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
