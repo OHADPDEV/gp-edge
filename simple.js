@@ -159,43 +159,68 @@ function moodBanner() {
   const m = marketMood();
   return '<section class="smood ' + m.kind + '" aria-label="Market right now"><div class="smood-dot"></div><div><div class="sr-t">' + m.title + '</div><div class="xs">' + m.sub + '</div><div class="xs mut" style="margin-top:3px">' + esc(m.why.join(' · ')) + '</div></div></section>';
 }
-// ---------- v33: per-hour numbers ----------
-// How many you can expect to buy and sell an hour (about 1 in 4 of the market's trades at your price,
-// buy limit spread over its 4 hours), and the profit an hour that makes.
+// ---------- v34: per-hour numbers = profit ÷ the time it takes to buy and sell ----------
+// Buy and sell speed: about 1 in 4 of the market's trades at your price, buy limit spread over its 4 hours.
 function hourly(c) {
   if (!c) return null;
   let buy = Infinity, sell = Infinity;
   for (const x of c.ins) if (!x.rune && x.p) buy = Math.min(buy, 0.25 * x.p.lv / x.qty);
   for (const o of c.outs) if (o.p) sell = Math.min(sell, 0.25 * o.p.hv / o.qty);
   if (!isFinite(buy)) buy = 0; if (!isFinite(sell)) sell = 0;
-  const cap = c.limit ? c.limit / 4 : Infinity, b = Math.min(buy, cap), n = Math.min(b, sell);
-  const pl = Engine.plan(c, 240, Infinity);
-  return { limit: c.limit || 0, buy: b, sell, n, perHour: pl.perHour || Math.max(0, n * c.profit) };
+  const cap = c.limit ? c.limit / 4 : Infinity, b = Math.min(buy, cap);
+  return Object.assign({ limit: c.limit || 0, buy: b, sell }, tradeTime(c, Infinity));
+}
+// one full trade: how many (buy limit, what fills in 4 hours, your cash), the minutes from first buy to last sale, and profit ÷ hours
+function tradeTime(c, cash, prof) {
+  if (!c || !c.rate || c.t1 >= 1e8) return { amt: 0, min: 0, total: 0, perHour: 0 };
+  const each = prof != null ? prof : c.profit;
+  let amt = 1 + Math.floor(Math.max(0, 240 - c.t1) / 60 * c.rate);
+  if (c.limit) amt = Math.min(amt, c.limit);
+  if (isFinite(cash)) amt = Math.min(amt, Math.floor(cash / c.cost));
+  if (amt < 1) return { amt: 0, min: 0, total: 0, perHour: 0 };
+  const min = c.t1 + (amt - 1) / c.rate * 60, total = amt * each;
+  return { amt, min, total, perHour: total / (min / 60) };
 }
 const perH = (n) => (n >= 10 ? F(Math.round(n)) : n >= 1 ? (Math.round(n * 10) / 10).toString() : n > 0 ? '<1' : '0');
-// what following the picks could make in an hour: 8 GE slots and your free cash, best per-hour first
+// following the picks: each GE slot earns its own trade's profit ÷ its own buy-and-sell time, added up (8 slots, your free cash)
 function expectedHour() {
-  const m = money(); let cash = m.stack ? m.free : Infinity, slots = 8, sum = 0, used = 0;
-  for (const x of bestMoves().slice().sort((a, b) => b.p.perHour - a.p.perHour)) {
-    if (!x.p.amt || x.p.perHour <= 0 || x.c.slots > slots) continue;
-    const amt = Math.min(x.p.amt, Math.floor(cash / x.c.cost)); if (amt < 1) continue;
-    sum += x.p.perHour * amt / x.p.amt; cash -= amt * x.c.cost; slots -= x.c.slots; used++;
+  const m = money(); let cash = m.stack ? m.free : Infinity, slots = 8, sum = 0, gp = 0, used = 0;
+  const list = bestMoves().map((x) => ({ x, tt: tradeTime(x.c, cash) })).filter((y) => y.tt.perHour > 0).sort((a, b) => b.tt.perHour - a.tt.perHour);
+  for (const { x } of list) {
+    if (x.c.slots > slots) continue;
+    const tt = tradeTime(x.c, cash); if (tt.amt < 1) continue;
+    sum += tt.perHour; gp += tt.total; cash -= tt.amt * x.c.cost; slots -= x.c.slots; used++;
     if (slots <= 0) break;
   }
-  return { gp: sum, n: used };
+  return { gp: sum, total: gp, n: used };
 }
-// your real average: profit from sales divided by the hours you were trading (any hour with a buy or sale)
+// your real number: each sale matched to the buys that started it (first in, first out; a combo to its parts),
+// then total profit ÷ the hours you had trades running (time from first buy to sale, overlaps counted once)
+let MYH = { k: '' };
 function myHour() {
   const rows = allTx(); if (!rows.length) return null;
-  const hrs = new Set(), today = new Set(), d0 = new Date(); d0.setHours(0, 0, 0, 0);
-  let pr = 0, prT = 0;
-  for (const r of rows) { const hk = Math.floor(r.t / 3600); hrs.add(hk); if (r.t * 1000 >= d0) today.add(hk); if (r.s === 's' && r.pr != null) { pr += r.pr; if (r.t * 1000 >= d0) prT += r.pr; } }
-  return { all: hrs.size ? pr / hrs.size : 0, hrs: hrs.size, today: today.size ? prT / today.size : null, hrsT: today.size };
+  const k = rows.length + '|' + rows[0].t; if (MYH.k === k) return MYH.v;
+  const asc = rows.slice().sort((a, b) => a.t - b.t), q = {}, parts = {};
+  for (const c of Engine.allRecipes(true)) if (c.outs.length === 1 && !parts[c.outs[0].id]) parts[c.outs[0].id] = c.ins.filter((x) => !x.rune).map((x) => ({ id: x.id, n: x.qty / c.outs[0].qty }));
+  const take = (id, n, before) => { const a = q[id] || []; let first = 0; while (n > 1e-9 && a.length && a[0].t <= before) { const u = Math.min(n, a[0].q); if (!first) first = a[0].t; a[0].q -= u; n -= u; if (a[0].q <= 1e-9) a.shift(); } return first; };
+  const spans = [], d0 = new Date(); d0.setHours(0, 0, 0, 0); let pr = 0, prT = 0;
+  for (const r of asc) {
+    if (r.s === 'b') { (q[r.id] = q[r.id] || []).push({ t: r.t, q: r.q }); continue; }
+    let start = take(r.id, r.q, r.t);
+    if (!start && parts[r.id]) for (const p of parts[r.id]) { const f = take(p.id, p.n * r.q, r.t); if (f && (!start || f < start)) start = f; }
+    if (!start || r.pr == null || r.t - start > 3 * 86400) continue;   // no buy found (or older than 3 days): can't time it
+    spans.push([start, Math.max(r.t, start + 300), r.pr, r.t * 1000 >= d0]); pr += r.pr; if (r.t * 1000 >= d0) prT += r.pr;
+  }
+  const hours = (list) => { const s = list.slice().sort((a, b) => a[0] - b[0]); let tot = 0, a = 0, b = 0; for (const x of s) { if (x[0] > b) { tot += b - a; a = x[0]; b = x[1]; } else b = Math.max(b, x[1]); } return (tot + b - a) / 3600; };
+  const hAll = spans.length ? hours(spans) : 0, tSp = spans.filter((x) => x[3]), hT = tSp.length ? hours(tSp) : 0;
+  MYH = { k, v: spans.length ? { all: pr / hAll, hrs: hAll, n: spans.length, pr, today: hT ? prT / hT : null, hrsT: hT } : null };
+  return MYH.v;
 }
+const hrsTxt = (h) => (h >= 1 ? (Math.round(h * 10) / 10) + 'h' : Math.round(h * 60) + 'm');
 function hourTiles() {
   const e = expectedHour(), mh = myHour();
-  return '<div class="grid2 shour"><div><div class="xs mut">Expected now</div><div class="num ' + (e.gp > 0 ? 'g' : '') + '">' + (e.gp > 0 ? FS(e.gp) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">following ' + e.n + ' pick' + (e.n === 1 ? '' : 's') + ' with your free cash</div></div>' +
-    '<div><div class="xs mut">Your average</div><div class="num ' + (mh && mh.all < 0 ? 'r' : 'g') + '">' + (mh ? FS(mh.all) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + (mh ? 'over ' + mh.hrs + ' trading hours' + (mh.today != null ? ' · today ' + FS(mh.today) + '/hr' : '') : 'no sales yet') + '</div></div></div>';
+  return '<div class="grid2 shour"><div><div class="xs mut">Expected now</div><div class="num ' + (e.gp > 0 ? 'g' : '') + '">' + (e.gp > 0 ? FS(e.gp) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + e.n + ' pick' + (e.n === 1 ? '' : 's') + ' in your slots: each trade\'s profit ÷ its buy-to-sell time</div></div>' +
+    '<div><div class="xs mut">Your real rate</div><div class="num ' + (mh && mh.all < 0 ? 'r' : 'g') + '">' + (mh ? FS(mh.all) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + (mh ? FS(mh.pr) + ' ÷ ' + hrsTxt(mh.hrs) + ' of trades running (' + mh.n + ' sales)' + (mh.today != null ? ' · today ' + FS(mh.today) + '/hr' : '') : 'no timed sales yet') + '</div></div></div>';
 }
 // ---------- item page ----------
 const _vItemFull = vItem;
@@ -208,7 +233,8 @@ function vItemSimple(key) {
   // v33: buy limit, how many an hour, profit an hour (a plain item is priced as a flip)
   const lim0 = Engine.limit(id), hc = c || Engine.calcFlip(id) || (p ? { ins: [{ p, qty: 1 }], outs: [{ p, qty: 1 }], limit: lim0, profit: 0, cost: p.buy, t1: 1e9 } : null), hr = hourly(hc), lim = hc ? hc.limit : lim0;
   h += '<div class="shrs"><span><b>' + (lim ? full(lim) : 'No') + '</b> buy limit' + (lim ? ' / 4h' : '') + '</span>' +
-    (hr ? '<span>Buy <b>~' + perH(hr.buy) + '</b>/hr</span><span>Sell <b>~' + perH(hr.sell) + '</b>/hr</span><span class="' + (hr.perHour > 0 ? 'g' : 'mut') + '"><b>' + (hr.perHour > 0 ? FS(hr.perHour) : '–') + '</b>/hr ' + (c && c.kind !== 'flip' ? 'profit' : 'flipping') + '</span>' : '<span class="mut">No profitable flip right now</span>') + '</div>';
+    (hr ? '<span>Buy <b>~' + perH(hr.buy) + '</b>/hr</span><span>Sell <b>~' + perH(hr.sell) + '</b>/hr</span><span class="' + (hr.perHour > 0 ? 'g' : 'mut') + '"><b>' + (hr.perHour > 0 ? FS(hr.perHour) : '–') + '</b>/hr ' + (c && c.kind !== 'flip' ? 'profit' : 'flipping') + '</span>' : '<span class="mut">No profitable flip right now</span>') + '</div>' +
+    (hr && hr.perHour > 0 ? '<div class="xs mut" style="margin:-2px 0 4px">' + full(hr.amt) + ' at ' + FS(hr.total / hr.amt) + ' = ' + FS(hr.total) + ' profit ÷ ' + T(hr.min) + ' to buy and sell = ' + FS(hr.perHour) + '/hr</div>' : '');
   // v31: price the sale from today's real sales (fast / medium / patient), not one flat average
   const held = !c && p ? posFor([id]) : null, paidEach = held && held.held ? held.cost / held.held : 0;
   const tiers = !p ? null : c ? (c.outs.length === 1 ? sellTiers(id, c.sell - c.tax - c.profit, c.outs[0].qty) : null) : sellTiers(id, paidEach || p.buy, 1);
