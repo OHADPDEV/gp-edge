@@ -425,3 +425,8 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .stier>div:first-child{flex:1;min-width:0}.stier>div:last-child{flex:none}
 .stier .sr-s{white-space:normal}
 .smore{display:block;width:100%;margin-top:8px}
+/* v33: per-hour numbers */
+.shrs{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:.82rem;color:var(--mut);margin:-4px 0 2px}
+.shrs b{color:var(--txt,#fff)}.shrs .g b{color:var(--green)}
+.shour{gap:10px}.shour>div{background:var(--card,#1a1712);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.shour .num{font-size:1.15rem;font-weight:700}
