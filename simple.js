@@ -133,6 +133,7 @@ function sellTiers(id, baseCost, outQty) {
   let byTrade = false;   // when falling, one high trade is a blip, not a target
   if (lastAge < 900 && lastTrade > pred && lastTrade > fast && (t90.slope >= 0 || t30.slope > 0)) { pred = lastTrade; byTrade = true; why.push('last trade ' + F(lastTrade) + ' ' + T(lastAge / 60) + ' ago'); }
   pred = Math.round(Math.max(fast, Math.min(pred, cap)));
+  if (!why.length && pred > fast) why.push('trading around ' + F(level) + ' in the last 20 min');
   if (pred > fast && pred - fast < fast * 0.0015) pred = fast;   // a tiny edge is not worth waiting for
   const touched = pts.length ? shareOf(pts, (x) => x.p >= pred) : 0;
   let mins = pred <= fast ? 0 : climbing && t90.slope > 0 ? (pred - level) / t90.slope : touched > 0 ? 5 / touched : 90;
