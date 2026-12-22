@@ -490,3 +490,15 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .sacct .row { align-items: center; }
 .sacct p + p { margin-top: 6px !important; }
 .sbadge.swarn { background: rgba(214,96,80,.16); color: #E89384; }
+/* v46: buy limit marks, overnight, parts tracker */
+.slim { display: inline-block; font-size: .7rem; padding: 1px 7px; border-radius: 8px; background: rgba(226,176,74,.12); color: var(--gold); margin-right: 4px; white-space: nowrap; }
+.slim.full { background: rgba(214,96,80,.15); color: #E89384; }
+.shrs .slim { margin: 0; align-self: center; }
+.sbadge.snight { background: rgba(124,184,255,.14); color: #9CC8FF; }
+.sp-row { display: grid; grid-template-columns: 1fr 64px 64px 56px; gap: 6px; align-items: center; padding: 7px 0; border-top: 1px solid var(--line); color: var(--tx); text-decoration: none; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.sp-row > span:not(.sp-n) { text-align: right; }
+.sp-head { border-top: 0; padding: 0 0 2px; }
+.sp-n { display: flex; flex-direction: column; min-width: 0; }
+.sp-n small { font-size: .7rem; color: var(--mut); line-height: 1.3; margin-top: 2px; }
+.gold { color: var(--gold); }
+.sr-lim { margin: 2px 0 1px; } .sr-lim .slim { max-width: 100%; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }

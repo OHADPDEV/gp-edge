@@ -978,3 +978,105 @@ Object.assign(ACT, {
   acctPic: (el) => { const n = acCur(); ACC.pics[n] = Object.assign({}, ACC.pics[n], { av: el.dataset.k }); acSave(); render(); },
   acctCol: (el) => { const n = acCur(); ACC.pics[n] = Object.assign({}, ACC.pics[n], { c: +el.dataset.i }); acSave(); render(); }
 });
+
+// ======================= v46: buy limit marks, overnight buys, parts bought vs used =======================
+// Ohad: never hide a trade because its 4-hour limit is used up; mark it with the time until you can buy again,
+// and show "bought X of the limit" on each card.
+function limInfo(id) {
+  const lim = Engine.limit(id); if (!lim) return null;
+  const b = acBought(id)[acTrader()]; if (!b) return { lim, q: 0, left: 0 };
+  return { lim, q: b.q, left: Math.max(1, Math.round((b.t0 + 14400 - Date.now() / 1000) / 60)) };
+}
+function limFor(c, id) {   // a combo: the part closest to its limit
+  const ids = c ? c.ins.filter((x) => !x.rune && x.id > 0).map((x) => x.id) : [id];
+  let best = null; for (const i of ids) { const l = limInfo(i); if (l && l.q > 0 && (!best || l.q / l.lim > best.q / best.lim)) best = Object.assign({ id: i }, l); }
+  return best;
+}
+function limTag(l, pre, short) {
+  if (!l || !l.q) return '';
+  const full = l.q >= l.lim;
+  return '<span class="slim' + (full ? ' full' : '') + '">' + (pre || '') + (full ? (short ? 'limit used · ' : 'limit used · buy again in ') + T(l.left) : short ? F(l.q) + '/' + F(l.lim) + ' bought · resets ' + T(l.left) : 'bought ' + F(l.q) + ' of ' + F(l.lim) + ' · resets in ' + T(l.left)) + '</span>';
+}
+// Overnight: a part you have held (or had a buy offer on) for more than 4 hours, with no other part of that combo,
+// is its own trade for that one item, not a combo you are in the middle of.
+function isOvernight(id) {
+  const st = Sync.cached(); if (!st) return false; const now = Date.now() / 1000;
+  const h = (st.hold || []).find((x) => x.k === id), o = (st.open || []).find((x) => x.it === id && x.s === 'b');
+  return !!((h && h.t && now - h.t > 14400) || (o && o.t && now - o.t > 14400));
+}
+const _openCombos46 = openCombos;
+openCombos = function () { return _openCombos46().filter((x) => !(x.real.length && x.real.every((y) => isOvernight(y.id)))); };
+const _sRow46 = sRow;
+sRow = function (o) {
+  let h = _sRow46(o);
+  if (!o.href || o.href.indexOf('#/item/') !== 0) return h;
+  try {
+    const key = o.href.slice(7), c = key[0] === 'i' ? null : Engine.byKey(key), id = c ? 0 : +key.slice(1);
+    if (!c && !o.badge && isOvernight(id)) h = h.replace('</div><div class="sr-s">', ' <span class="sbadge snight">Overnight</span></div><div class="sr-s">');
+    const l = limFor(c, id); if (l) h = h.replace('<div class="sr-s">', '<div class="sr-lim">' + limTag(l, c && c.ins.length > 1 ? Engine.name(l.id) + ' ' : '', true) + '</div><div class="sr-s">');
+  } catch (e) { console.error(e); }
+  return h;
+};
+const _vItemSimple46 = vItemSimple;
+vItemSimple = function (key) {
+  let h = _vItemSimple46(key);
+  try {
+    const c = key[0] === 'i' ? null : Engine.byKey(key), id = key[0] === 'i' ? +key.slice(1) : c ? c.outs[0].id : +key.slice(1), l = limFor(c, c ? 0 : id);
+    if (l) h = h.replace(' buy limit / 4h</span>', ' buy limit / 4h</span>' + limTag(l, c && c.ins.length > 1 ? Engine.name(l.id) + ': ' : ''));
+    if (!c && isOvernight(id)) h = h.replace('<div class="shrs">', '<div class="stip"><b>Overnight buy.</b> You have held this for over 4 hours, so it counts as its own trade for this one item, not part of a combo. Sell it on its own or start the combo when it pays.</div><div class="shrs">');
+  } catch (e) { console.error(e); }
+  return h;
+};
+// Parts: how many of each combo part you bought, how many your sold combos used, and how many are left.
+let PARTS = { k: null, v: [] };
+function partUse() {
+  const tx = allTx(), st = Sync.cached() || {}, k = tx.length + '|' + (tx[0] ? tx[0].t : 0) + '|' + (st.at || 0) + '|' + acCur();
+  if (PARTS.k === k) return PARTS.v;
+  const recs = Engine.allRecipes(true).filter((c) => c.cat === 'combine' && c.type !== 'disassembly'), COMP = Engine.COMP || {};
+  // parts that come from several items (Armadylean plates from a helmet, chainskirt or chestplate) are counted in plates
+  const srcOf = {}; for (const ck in COMP) for (const [sid, n] of COMP[ck].src) srcOf[sid] = { ck, n };
+  const rows = {}, row = (rk, name, unit) => rows[rk] || (rows[rk] = { rk, id: typeof rk === 'number' ? rk : 0, name, unit, bought: 0, sold: 0, held: 0, need: 0, made: {}, src: {} });
+  const partIds = new Set(); for (const c of recs) for (const x of c.ins) if (!x.rune && !x.comp && x.id > 0 && !srcOf[x.id]) partIds.add(x.id);
+  const loose = (id, n0) => { if (srcOf[id] !== undefined) return; const nm = String(n0 || Engine.name(id) || '').toLowerCase(); srcOf[id] = null; for (const ck in COMP) if (nm && nm === COMP[ck].label.toLowerCase().replace(/s$/, '')) srcOf[id] = { ck, n: 1 }; };   // a loose plate or component counts as 1
+  const put = (id, f, q, n0) => {
+    loose(id, n0);
+    if (srcOf[id]) { const s = srcOf[id], r = row('c' + s.ck, COMP[s.ck].label, COMP[s.ck].label.split(' ').pop()); r[f] += q * s.n; if (f === 'bought') r.src[id] = (r.src[id] || 0) + q; }
+    else if (partIds.has(id)) row(id, Engine.name(id), '')[f] += q;
+  };
+  for (const x of tx) put(x.id, x.s === 'b' ? 'bought' : 'sold', x.q);
+  for (const h of st.hold || []) put(h.k, 'held', h.q, h.n);
+  const byOut = {}; for (const c of recs) { if (c.outs.length !== 1) continue; const o = c.outs[0].id; (byOut[o] = byOut[o] || []).push(c); }
+  // only the combos you made count: sold minus the ones you bought ready-made (a flip)
+  const outQ = {}; for (const x of tx) if (byOut[x.id]) { const o = outQ[x.id] || (outQ[x.id] = { s: 0, b: 0 }); o[x.s === 's' ? 's' : 'b'] += x.q; }
+  for (const oid in outQ) {
+    const made = Math.max(0, outQ[oid].s - outQ[oid].b); if (!made) continue;
+    const per = {};
+    for (const c of byOut[oid]) for (const y of c.ins) {
+      if (y.rune || !(y.id > 0)) continue;
+      const rk = y.comp ? 'c' + y.comp : y.id; if (per[rk] == null) per[rk] = (y.comp ? y.compQty : y.qty) / c.outs[0].qty;
+    }
+    for (const rk in per) { const r = rows[rk] || rows[+rk]; if (r && r.bought) { r.need += per[rk] * made; r.made[oid] = (r.made[oid] || 0) + made; } }
+  }
+  const val = (r) => r.id ? r.bought * (Engine.price(r.id)?.buy || 0) : Object.entries(r.src).reduce((a, [sid, q]) => a + q * (Engine.price(+sid)?.buy || 0), 0);
+  const v = Object.values(rows).filter((r) => r.bought > 0).map((r) => Object.assign(r, { used: Math.max(0, r.bought - r.sold - r.held), v: val(r) })).sort((a, b) => b.v - a.v);
+  PARTS = { k, v }; return v;
+}
+function partsUseCard() {
+  const v = partUse(); if (!v.length) return '';
+  const q = (n) => full(Math.round(n * 100) / 100);
+  let h = '<section class="card sparts"><div class="row"><h2>Parts: bought vs used</h2><span class="xs mut">since tracking</span></div>' +
+    '<div class="sp-row sp-head xs mut"><span>Part</span><span>Bought</span><span>Used</span><span>Left</span></div>';
+  for (const r of v.slice(0, UI.partsAll ? 99 : 15)) {
+    const diff = Math.round(r.need - r.used), made = Object.entries(r.made).map(([id, n]) => q(n) + ' ' + Engine.name(+id)).join(', ');
+    const from = r.id ? '' : 'Bought as ' + Object.entries(r.src).map(([sid, n]) => q(n) + ' ' + Engine.name(+sid)).join(', ') + ', counted in ' + r.unit + '. ';
+    let note = from + (made ? 'Went into ' + made + (r.sold ? ' · sold ' + q(r.sold) + ' as is' : '') : r.sold ? 'Sold ' + q(r.sold) + ' as is' : 'Not used yet');
+    if (made && diff > 0) note += ' · <span class="g">' + q(diff) + ' came from your bank</span>';
+    else if (made && diff < 0) note += ' · <span class="r">' + q(-diff) + ' not accounted for</span>';
+    h += (r.id ? '<a class="sp-row" href="#/item/i' + r.id + '">' : '<div class="sp-row">') + '<span class="sp-n">' + esc(r.name) + (r.id && isOvernight(r.id) ? ' <span class="sbadge snight">Overnight</span>' : '') + '<small>' + note + '</small></span><span>' + q(r.bought) + '</span><span>' + q(r.used) + '</span><span class="' + (r.held ? 'gold' : 'mut') + '">' + q(r.held) + '</span>' + (r.id ? '</a>' : '</div>');
+  }
+  if (v.length > 15) h += '<button class="btn ghost small" data-act="partsAll">' + (UI.partsAll ? 'Show fewer' : 'Show all ' + v.length + ' parts') + '</button>';
+  return h + '<p class="xs mut" style="margin:0">Used = bought minus sold as is minus left. "Came from your bank" means your combos needed more than you bought here, so the rest was already yours.</p></section>';
+}
+ACT.partsAll = () => { UI.partsAll = !UI.partsAll; render(); };
+const _vTradesSimple46 = vTradesSimple;
+vTradesSimple = function () { const h = _vTradesSimple46(), i = h.indexOf('<section class="card"><h2>History</h2>'); return i < 0 ? h + partsUseCard() : h.slice(0, i) + partsUseCard() + h.slice(i); };
