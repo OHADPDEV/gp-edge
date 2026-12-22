@@ -340,3 +340,34 @@ a.ptop:active{opacity:.75}
 .txday{font:700 .69rem 'Space Grotesk',sans-serif;letter-spacing:.6px;color:var(--mut);text-transform:uppercase;padding:10px 0 2px}
 .txhead{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:46px;padding:0 13px;border-radius:12px;background:var(--s0);border:1px solid var(--line);color:var(--tx);font-weight:600;font-size:.88rem}
 .txlist{max-height:330px;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:0 4px;border:1px solid var(--line);border-radius:12px}
+/* v24: saved filters, riskier divider, list view, whole cards clickable, wider PC view */
+.fbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fbar .chips{flex:1;min-width:0}
+.fsave{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--line);padding-top:10px}
+.rdiv{grid-column:1/-1;display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px dashed #FF8A7A88;border-radius:12px;color:var(--tx);font-size:.84rem;line-height:1.35;background:#FF8A7A10}
+.rdiv svg{flex:none;width:18px;height:18px;color:var(--red)}
+[data-go]{cursor:pointer}
+a.item{-webkit-user-drag:none}
+.lrows{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--s1)}
+.lrows .rdiv{border-radius:0;border-width:1px 0}
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:10px 12px;border-top:1px solid var(--line);color:inherit;text-decoration:none}
+.lrow:first-child{border-top:0}
+.lrow:not(.lhead):hover{background:var(--s0)}
+.lrow.rk{background:#FF8A7A08}
+.lr-n{display:flex;flex-direction:column;gap:2px;min-width:0}
+.lr-n .nm{font-weight:600;font-size:.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lr-tags{display:flex;flex-wrap:wrap;gap:4px}
+.lr-tags .tag{font-size:.66rem;padding:1px 6px}
+.lr-p{display:flex;flex-direction:column;align-items:flex-end;text-align:right;white-space:nowrap}
+.lr-c,.lhead{display:none}
+@media (min-width:700px){
+  .lrow{grid-template-columns:minmax(0,2.4fr) 1fr 1fr .8fr 1.1fr}
+  .lr-c{display:block;text-align:right}
+  .lrow.lhead{display:grid;padding:8px 12px;background:var(--s0)}
+  .lhead span:not(:first-child){text-align:right}
+  .lr-sub{display:none}
+}
+@media (min-width:900px){
+  #app{max-width:1500px}
+  .list{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
+}

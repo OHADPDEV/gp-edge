@@ -143,7 +143,7 @@ const Engine = (() => {
       risky: r.k > 0 ? null : riskWhy(ins.some(x => x.p.chase && x.cost > cost * 0.25), outs.some(o => o.p.fall), sell - taxE - cost, cost - outs.reduce((a, o) => a + (o.p.floor - tax(o.p.floor)) * o.qty, 0), cost > 0 ? (sell - taxE - cost) / cost : 0),
       safe: instant - cost > 0, rate: isFinite(rate) ? rate : 0, limit: isFinite(lim) ? lim : 0,
       t1: buyMin + craftMin + sellMin, buyMin, sellMin, craftMin, slots: ins.length,
-      vol: Math.min(...outs.map(o => o.p.vol)), ageMin: maxAge / 60, hidden: maxAge > 3600,
+      vol: Math.min(...outs.map(o => o.p.vol)), ageMin: maxAge / 60, hidden: maxAge > 7200,
       members: ins.concat(outs).some(x => members(x.id))
     };
   }
@@ -161,8 +161,8 @@ const Engine = (() => {
   // A simple flip: buy one item at the low price, sell it at the high price.
   function calcFlip(id) {
     const p = price(id); if (!p) return null;
-    const lim = limit(id); if (!lim) return null;
-    if (p.age > 1200 || p.buy < 50) return null;
+    const lim = limit(id);   // 0 = the wiki has no buy limit for it: still shown, amount comes from how fast it trades
+    if (p.age > 7200 || p.buy < 1) return null;   // v24: traded in the last 2 hours (was 20 min), any price (was 50 gp+)
     const t = tax(p.sell), profit = p.sell - t - p.buy;
     if (profit <= 0 || profit / p.buy > 0.3) return null;   // huge gaps are usually stale or rigged prices
     const br = SHARE * p.lv, sr = SHARE * p.hv;
