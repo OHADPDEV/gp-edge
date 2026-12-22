@@ -183,16 +183,48 @@ function tradeTime(c, cash, prof) {
 }
 const perH = (n) => (n >= 10 ? F(Math.round(n)) : n >= 1 ? (Math.round(n * 10) / 10).toString() : n > 0 ? '<1' : '0');
 // following the picks: each GE slot earns its own trade's profit ÷ its own buy-and-sell time, added up (8 slots, your free cash)
-function expectedHour() {
-  const m = money(); let cash = m.stack ? m.free : Infinity, slots = 8, sum = 0, gp = 0, used = 0;
-  const list = bestMoves().map((x) => ({ x, tt: tradeTime(x.c, cash) })).filter((y) => y.tt.perHour > 0).sort((a, b) => b.tt.perHour - a.tt.perHour);
-  for (const { x } of list) {
-    if (x.c.slots > slots) continue;
-    const tt = tradeTime(x.c, cash); if (tt.amt < 1) continue;
-    sum += tt.perHour; gp += tt.total; cash -= tt.amt * x.c.cost; slots -= x.c.slots; used++;
+// fill up to 8 GE slots from a list in order, with your free cash, never two trades on the same item;
+// each slot earns its own trade's profit ÷ its own buy-to-sell time, so the slots add up
+function fillSlots(list) {
+  const m = money(); let cash = m.stack ? m.free : Infinity, slots = 8, sum = 0, gp = 0, cost = 0; const used = new Set(), out = [];
+  for (const x of list) {
+    if (x.c.slots > slots || cardIds(x.c).some((i) => used.has(i))) continue;
+    const tt = tradeTime(x.c, cash); if (tt.amt < 1 || tt.perHour <= 0) continue;
+    out.push({ x, tt }); sum += tt.perHour; gp += tt.total; cost += tt.amt * x.c.cost; cash -= tt.amt * x.c.cost; slots -= x.c.slots; cardIds(x.c).forEach((i) => used.add(i));
     if (slots <= 0) break;
   }
-  return { gp: sum, total: gp, n: used };
+  return { gp: sum, total: gp, cost, n: out.length, slots: 8 - slots, list: out, free: m.stack ? m.free : 0 };
+}
+// following "Picks for you" in the order Home shows them (fits your record first)
+function expectedHour() {
+  return fillSlots(bestMoves().map((x) => Object.assign(x, { fit: x.fit || fitsRecord(x.c) })).sort((a, b) => b.fit.score - a.fit.score || b.score - a.score));
+}
+// v35: the best hourly rate the market allows right now: every safe combo and flip (your filters ignored, nothing too hot
+// or crashing), ranked by profit an hour per GE slot, then packed into your 8 slots and your free cash
+let BEST = { at: 0 };
+function bestPlan() {
+  const k = Engine.st.at.latest + '|' + ((Sync.cached() || {}).at || 0);
+  if (BEST.k === k && Date.now() - BEST.at < 30000) return BEST.v;
+  const all = picks('combine', true, true).concat(picks('flips', true, true)).filter((x) => x.h.tag !== 'lava' && x.h.tag !== 'crash' && x.c.cost >= 50);   // under 50 gp the whole profit is one price tick
+  const m = money(), cash = m.stack ? m.free : Infinity;
+  all.forEach((x) => { x.rank = tradeTime(x.c, cash).perHour / Math.max(1, x.c.slots); });
+  BEST = { at: Date.now(), k, v: fillSlots(all.sort((a, b) => b.rank - a.rank)) };
+  return BEST.v;
+}
+function vBest() {
+  const b = bestPlan();
+  let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">Prices ' + ago((Engine.price(2) || {}).fresh || 0) + '</span><span></span></div>';
+  h += '<div class="stitle"><h1>Best hourly plan</h1><div class="s mut">The ' + b.n + ' trades (' + b.slots + ' GE offers) that make the most an hour right now</div></div>';
+  h += '<div class="sbig g">' + FS(b.gp) + '<span class="s mut"> /hr</span></div><div class="s mut" style="margin-top:-6px">' + FS(b.total) + ' profit · ' + b.slots + ' of 8 GE slots · needs ' + F(b.cost) + (b.free ? ' of your ' + F(b.free) + ' free' : '') + '</div>';
+  h += '<section class="slist">' + b.list.map(({ x, tt }, i) => {
+    const c = x.c, parts = c.ins.filter((y) => !y.rune);
+    return '<a class="sbest" href="#/item/' + c.key + '"><div class="sb-n">' + (i + 1) + '</div><div class="sr-l"><div class="sr-t">' + esc(shortName(c)) + ' <span class="sbadge">' + (c.cat === 'combine' ? 'Combo' : 'Flip') + '</span></div>' +
+      '<div class="sr-s">' + (parts.length > 1 ? 'Buy ' + parts.map((y) => esc(y.label) + ' at ' + F(y.p.buy)).join(', ') : 'Buy ' + full(tt.amt) + ' at ' + full(c.cost)) + ' · sell ' + (c.outs.length === 1 ? 'at ' + full(c.outs[0].p.sell) : 'all') + '</div>' +
+      '<div class="sr-s">' + full(tt.amt) + ' × ' + FS(tt.total / tt.amt) + ' = ' + FS(tt.total) + ' ÷ ' + T(tt.min) + ' · ' + c.slots + ' slot' + (c.slots === 1 ? '' : 's') + '</div></div>' +
+      '<div class="pill up">' + FS(tt.perHour) + '/hr</div></a>';
+  }).join('') + '</section>';
+  h += '<p class="xs mut">Each trade\'s profit ÷ the time it takes to buy and sell, added across your slots. Only safe trades, nothing too hot or crashing, nothing under 50 gp (one price tick wipes the profit), never two trades on the same item. Ranked by profit an hour per slot, then fitted to your free cash. Rechecks every 30 seconds with live prices.</p>';
+  return h;
 }
 // your real number: each sale matched to the buys that started it (first in, first out; a combo to its parts),
 // then total profit ÷ the hours you had trades running (time from first buy to sale, overlaps counted once)
@@ -218,9 +250,10 @@ function myHour() {
 }
 const hrsTxt = (h) => (h >= 1 ? (Math.round(h * 10) / 10) + 'h' : Math.round(h * 60) + 'm');
 function hourTiles() {
-  const e = expectedHour(), mh = myHour();
+  const e = expectedHour(), mh = myHour(), b = bestPlan();
   return '<div class="grid2 shour"><div><div class="xs mut">Expected now</div><div class="num ' + (e.gp > 0 ? 'g' : '') + '">' + (e.gp > 0 ? FS(e.gp) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + e.n + ' pick' + (e.n === 1 ? '' : 's') + ' in your slots: each trade\'s profit ÷ its buy-to-sell time</div></div>' +
-    '<div><div class="xs mut">Your real rate</div><div class="num ' + (mh && mh.all < 0 ? 'r' : 'g') + '">' + (mh ? FS(mh.all) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + (mh ? FS(mh.pr) + ' ÷ ' + hrsTxt(mh.hrs) + ' of trades running (' + mh.n + ' sales)' + (mh.today != null ? ' · today ' + FS(mh.today) + '/hr' : '') : 'no timed sales yet') + '</div></div></div>';
+    '<div><div class="xs mut">Your real rate</div><div class="num ' + (mh && mh.all < 0 ? 'r' : 'g') + '">' + (mh ? FS(mh.all) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + (mh ? FS(mh.pr) + ' ÷ ' + hrsTxt(mh.hrs) + ' of trades running (' + mh.n + ' sales)' + (mh.today != null ? ' · today ' + FS(mh.today) + '/hr' : '') : 'no timed sales yet') + '</div></div></div>' +
+    '<a class="sbesttile" href="#/best"><div><div class="xs mut">Best possible right now</div><div class="num g">' + (b.gp > 0 ? FS(b.gp) : '–') + '<span class="xs mut"> /hr</span></div><div class="xs mut">' + b.n + ' optimized trades for your 8 slots · tap to see them</div></div><span class="gold">&#8250;</span></a>';
 }
 // ---------- item page ----------
 const _vItemFull = vItem;
@@ -309,13 +342,14 @@ const _render = render;
 render = function () {
   const nav = $('#nav'), want = S.simple ? NAV_SIMPLE : NAV_FULL; document.body.classList.toggle('simple', !!S.simple);
   if (nav.dataset.mode !== (S.simple ? 's' : 'f')) { nav.innerHTML = want; nav.dataset.mode = S.simple ? 's' : 'f'; }
-  if (UI.route === 'discover') {
+  if (UI.route === 'best') { const v = $('#view'); try { v.innerHTML = vBest(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); } }
+  else if (UI.route === 'discover') {
     const v = $('#view');
     try { v.innerHTML = vDiscover(); } catch (e) { v.innerHTML = '<div class="err">Something went wrong: ' + esc(e.message) + '</div>'; console.error(e); }
     if (UI.q) showSug();
   } else _render();
   if (S.simple) {
-    const on = ['combine', 'flips', 'skilling', 'discover', 'item'].includes(UI.route) ? 'discover' : ['stuck', 'rescue'].includes(UI.route) ? 'trades' : UI.route;
+    const on = ['combine', 'flips', 'skilling', 'discover', 'item'].includes(UI.route) ? 'discover' : ['stuck', 'rescue'].includes(UI.route) ? 'trades' : UI.route === 'best' ? 'now' : UI.route;
     nav.querySelectorAll('a').forEach((a) => a.classList.toggle('on', a.dataset.tab === on));
   }
 };
