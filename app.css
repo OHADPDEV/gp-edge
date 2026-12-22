@@ -532,3 +532,7 @@ body.simple #view .cols{display:flex;flex-direction:column}
 .scomp .scomp-r { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; border: 1px solid var(--line, rgba(255,255,255,.08)); margin: 6px 0; }
 .scomp .scomp-r.on { border-color: var(--gold, #d4a13a); background: rgba(212,161,58,.08); }
 .scomp .scomp-r .num { text-align: right; }
+/* v51: ranked for you note */
+.srec { margin: 2px 2px 8px; }
+.srec-b { background: none; border: 1px solid var(--line, rgba(255,255,255,.12)); color: var(--gold, #d4a13a); border-radius: 999px; padding: 2px 9px; font: inherit; margin-left: 4px; }
+.swin { display: inline-block; font-size: 11px; font-weight: 600; color: var(--gold, #d4a13a); border: 1px solid var(--gold, #d4a13a); border-radius: 999px; padding: 0 6px; margin-right: 4px; vertical-align: 1px; }

@@ -1489,3 +1489,97 @@ sRow = function (o) {
   try { const c = Engine.byKey(o.href.slice(7)); if (c && c.cost > 0) h = h.replace(/(<div class="sr-s">[\s\S]*?)(<\/div>)/, '$1 · <span class="' + (c.profit / c.cost >= 0.01 ? 'g' : '') + '">' + (c.profit / c.cost * 100).toFixed(1) + '% margin</span>$2'); } catch (e) { console.error(e); }
   return h;
 };
+
+// ======================= v51: rank by your record: combos and items you win on first, bulk thin-margin items last =======================
+// 22.12 data: combos made ~+8.9m, bulk items (superior dragon bones, onyx bolts) lost ~-1.8m. Your last 14 days of sales tune it.
+const RW = { tx: null };
+function recBook() {
+  const tx = allTx(); if (RW.tx === tx) return RW;
+  if (!RW.outs) RW.outs = new Set(Engine.allRecipes().filter((c) => c.cat === 'combine').map((c) => c.outs[0].id));
+  const now = Date.now() / 1000, items = {}; let cS = 0, cN = 0, fS = 0, fN = 0;
+  for (const r of tx) {
+    if (r.s !== 's' || r.pr == null || now - r.t > 14 * 86400) continue;
+    const o = items[r.id] || (items[r.id] = { n: 0, w: 0, l: 0, pr: 0 }); o.n++; o.pr += r.pr; if (r.pr > 0) o.w++; else o.l++;
+    if (RW.outs.has(r.id)) { cS += r.pr; cN++; } else { fS += r.pr; fN++; }
+  }
+  Object.assign(RW, { tx, items, combo: cN ? cS / cN : 0, flip: fN ? fS / fN : 0, cN, fN, wc: {} }); return RW;
+}
+const outId = (c) => (c.outs && c.outs[0] && c.outs[0].id) || c.id;
+const isBulk = (c) => { const u = (c.outs && c.outs[0] && c.outs[0].unit) || c.cost, m = c.cost > 0 ? c.profit / c.cost : 0; return c.cat === 'flips' && u < 1e5 && (m < 0.02 || c.profit < 10); };
+function recWeight(c) {
+  if (S.recRank === false || !c || c.cat === 'skilling') return 1;
+  const b = recBook(); if (b.wc[c.key] != null) return b.wc[c.key];
+  const m = c.cost > 0 ? c.profit / c.cost : 0, unit = (c.outs && c.outs[0] && c.outs[0].unit) || c.cost;
+  let w = 1;
+  if (c.cat === 'combine' && (!b.cN || b.combo > 0)) w *= 1.3;   /* combos: your best kind of trade, unless they stop paying */
+  if (isBulk(c)) w *= c.profit < 10 ? 0.35 : 0.6;                                        /* cheap item, thin margin: one price tick eats it */
+  if (m < 0.005) w *= 0.75; else if (m >= 0.015 && unit >= 5e6) w *= 1.1;
+  const r = b.items[outId(c)];
+  if (r) w *= r.pr > 0 ? 1 + Math.min(0.3, 0.1 * r.w) : Math.max(0.6, 1 - 0.15 * Math.max(1, r.l));
+  return (b.wc[c.key] = Math.max(0.4, Math.min(1.8, w)));
+}
+// the sort keys use the weight too (combined sorting runs inside picks)
+SORTK.profit.v = (x) => x.p.total * recWeight(x.c);
+SORTK.best.v = (x) => x.score * recWeight(x.c);
+const _picks51 = picks;
+picks = function (cat, a, b) {
+  const r = _picks51(cat, a, b); if (S.recRank === false || cat === 'skilling') return r;
+  r.forEach((x) => { x.rw = recWeight(x.c); x.score *= x.rw; });
+  const ks = curSorts(); if (ks.length !== 1 || (ks[0] !== 'profit' && ks[0] !== 'best')) return r;
+  const grp = !b && (S.risk || 'first') === 'first' ? (x) => (isRisky(x) ? 1 : 0) : () => 0;
+  const key = ks[0] === 'profit' ? (x) => x.p.total * x.rw : (x) => x.score;
+  return r.map((x, i) => [x, i]).sort((p, q) => grp(p[0]) - grp(q[0]) || key(q[0]) - key(p[0]) || p[1] - q[1]).map((p) => p[0]);
+};
+// best plan (hourly rate) leans the same way
+bestPlan = function () {
+  const k = Engine.st.at.latest + '|' + ((Sync.cached() || {}).at || 0) + '|' + (S.recRank !== false);
+  if (BEST.k === k && Date.now() - BEST.at < 30000) return BEST.v;
+  const all = picks('combine', true, true).concat(picks('flips', true, true)).filter((x) => x.h.tag !== 'lava' && x.h.tag !== 'crash' && x.c.cost >= 50);
+  const m = money(), cash = m.stack ? m.free : Infinity;
+  all.forEach((x) => { x.rank = tradeTime(x.c, cash).perHour / Math.max(1, x.c.slots) * recWeight(x.c); });
+  BEST = { at: Date.now(), k, v: fillSlots(all.sort((a, b) => b.rank - a.rank)) };
+  return BEST.v;
+};
+// "How this fits your record": your own result on this item, and the bulk warning
+const _fits51 = fitsRecord;
+fitsRecord = function (c) {
+  const f = _fits51(c);
+  try {
+    const r = recBook().items[outId(c)];
+    if (r) { const t = 'You ' + (r.pr > 0 ? 'made ' + FS(r.pr) : 'lost ' + F(-r.pr)) + ' on it: ' + r.w + ' win' + (r.w === 1 ? '' : 's') + ', ' + r.l + ' loss' + (r.l === 1 ? '' : 'es') + ' in 2 weeks'; if (r.pr > 0) { f.good.push(t); f.score += 1; } else { f.bad.push(t); f.score -= 1; } }
+    if (isBulk(c)) { f.bad.push('Cheap bulk item with a thin margin: a small price move wipes it out'); f.score -= 1; }
+  } catch (e) { console.error(e); }
+  return f;
+};
+// Discover: say the list is ranked for you, with a switch back to the plain order
+const _vDiscover51 = vDiscover;
+vDiscover = function () {
+  let h = _vDiscover51(); if ((S.dcat || 'combine') === 'skilling') return h;
+  const on = S.recRank !== false;
+  const note = '<p class="xs mut srec">' + (on ? 'Ranked for you: combos and items you win on first, cheap bulk items with thin margins last.' : 'Plain order: by the numbers only.') + ' <button class="srec-b" data-act="recrank">' + (on ? 'Plain order' : 'Rank for me') + '</button></p>';
+  const i = h.indexOf('<section class="slist">'); return i < 0 ? h : h.slice(0, i) + note + h.slice(i);
+};
+ACT.recrank = () => { S.recRank = S.recRank === false; BEST.at = 0; save(); render(); };
+// ---------- v51b: your consistent winners go first, carry a badge and get their own sector box ----------
+/* a winner: 3+ sales of it in 2 weeks, 3 of 4 or more made money, and it made money overall. The list grows as you trade. */
+function isWinner(c) { const r = c && recBook().items[outId(c)]; return !!(r && r.n >= 3 && r.w / r.n >= 0.75 && r.pr > 0); }
+const _recWeight51 = recWeight;
+recWeight = function (c) {
+  const w = _recWeight51(c); if (w === 1 && (S.recRank === false || !c || c.cat === 'skilling')) return w;
+  const b = recBook(), k = 'W' + c.key; if (b.wc[k] != null) return b.wc[k];
+  return (b.wc[k] = isWinner(c) ? Math.min(2.2, w * 1.4) : w);
+};
+SICON.star = SI('<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>');
+for (const cat of ['combine', 'flips']) SECTORS[cat].unshift({ k: 'win', t: 'Your winners', i: 'star', f: (c) => isWinner(c) });
+const _sRow51 = sRow;
+sRow = function (o) {
+  let h = _sRow51(o);
+  try { const m = o.href && /^#\/item\/([ri]\d+)$/.exec(o.href); if (m && h.indexOf('swin') < 0) { const c = Engine.byKey(m[1]); if (c && isWinner(c)) h = h.replace('<div class="sr-t">', '<div class="sr-t"><span class="swin">&#9733; Your winner</span> '); } } catch (e) { console.error(e); }
+  return h;
+};
+// v51c: ranked for you: cheap bulk items always sit below the rest (their huge totals beat any weight)
+const _picks51c = picks;
+picks = function (cat, a, b) {
+  const r = _picks51c(cat, a, b); if (S.recRank === false || cat !== 'flips') return r;
+  return r.filter((x) => !isBulk(x.c)).concat(r.filter((x) => isBulk(x.c)));
+};
