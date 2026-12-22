@@ -620,6 +620,56 @@ document.addEventListener('touchend', () => {
   if (act && ACT[act]) { UI.swiped = Date.now(); ACT[act](el); }
 });
 document.addEventListener('click', (e) => { if (UI.swiped && Date.now() - UI.swiped < 400) { e.stopPropagation(); e.preventDefault(); } }, true);
+// ---------- last recorded trades: never hide an item for being slow, warn instead ----------
+function agoLong(sec) {
+  if (sec < 3600) return Math.max(1, Math.round(sec / 60)) + ' min';
+  if (sec < 86400) { const h = Math.floor(sec / 3600), m = Math.round((sec % 3600) / 60); return h + 'h' + (m ? ' ' + m + 'm' : ''); }
+  const d = Math.floor(sec / 86400), h = Math.round((sec % 86400) / 3600); return d + ' day' + (d > 1 ? 's' : '') + (h ? ' ' + h + 'h' : '');
+}
+const whenAt = (t) => new Date(t * 1000).toLocaleString('en-GB', { weekday: 'short', hour: '2-digit', minute: '2-digit' });
+function lastTrade(id) {
+  const st = Engine.st, L = st.latest[id] || {}, h1 = st.v1[id] || {}, h6 = st.v6[id] || {}, h24 = st.v24[id] || {}, now = Date.now() / 1000;
+  const n24 = (h24.highPriceVolume || 0) + (h24.lowPriceVolume || 0);
+  return { hi: L.high || null, hiT: L.highTime || null, lo: L.low || null, loT: L.lowTime || null,
+    hiAge: L.highTime ? now - L.highTime : Infinity, loAge: L.lowTime ? now - L.lowTime : Infinity,
+    a1h: h1.avgHighPrice || null, a1l: h1.avgLowPrice || null, a6h: h6.avgHighPrice || null, a6l: h6.avgLowPrice || null, a24h: h24.avgHighPrice || null, a24l: h24.avgLowPrice || null, n24 };
+}
+// best guess of what you pay with an offer / get with an offer, from the newest data there is
+function estBuy(id) { const p = Engine.price(id); if (p) return { v: p.buy, src: 'live' }; const t = lastTrade(id); const v = t.lo || t.a1l || t.a6l || t.a24l || t.hi || t.a24h; return { v: v || 0, src: v ? 'last recorded' : 'none' }; }
+function estSell(id) { const p = Engine.price(id); if (p) return { v: p.rawSell || p.sell, src: 'live' }; const t = lastTrade(id); const v = t.hi || t.a1h || t.a6h || t.a24h || t.lo || t.a24l; return { v: v || 0, src: v ? 'last recorded' : 'none' }; }
+// red heads-up for one item: when it last traded, at what price, and why to be careful
+function staleInfo(id, warnAfter) {
+  const t = lastTrade(id), lim = warnAfter || 1200, old = Math.max(t.hiAge, t.loAge), nm = esc(Engine.name(id));
+  if (old <= lim && t.n24 >= 24) return null;
+  const side = (lbl, v, tt, age) => v ? lbl + ' <b class="num">' + full(v) + '</b> ' + agoLong(age) + ' ago (' + whenAt(tt) + ')' : lbl + ': no trade on record';
+  const why = [];
+  if (old > 6 * 3600) why.push('prices are hours old and may have moved a lot');
+  else if (old > 3600) why.push('no trade in over an hour, the price may have moved');
+  else if (old > lim) why.push('last trade was ' + agoLong(old) + ' ago');
+  if (t.n24 < 24) why.push(t.n24 ? 'only ' + full(t.n24) + (t.n24 === 1 ? ' trade' : ' trades') + ' in 24h, expect a long wait to buy or sell' : 'no trades at all in 24h, it may not fill');
+  const avg = t.a24h || t.a24l ? ' · 24h average ' + (t.a24l ? full(t.a24l) : '?') + ' – ' + (t.a24h ? full(t.a24h) : '?') : '';
+  return { old, html: '<div class="stale">' + ICON.warn + '<div><b>' + nm + ': careful</b>, ' + why.join('; ') + '.<br><span class="xs">' +
+    side('Last instant buy', t.hi, t.hiT, t.hiAge) + '<br>' + side('Last instant sell', t.lo, t.loT, t.loAge) + avg + '</span></div></div>' };
+}
+// a combine whose prices are not live: full numbers from the last recorded prices, with heads-ups
+function recipeFromLast(r) {
+  let cost = 0, sell = 0, tax = 0, any = false; const parts = [], outs = [], warn = [];
+  for (const [what, q] of r.in) {
+    let id = what, k = q;
+    if (typeof what === 'string') { const src = (Engine.COMP[what] || {}).src || []; let best = null; for (const [cid, n] of src) { const e = estBuy(cid); if (e.v && (!best || e.v / n < best.per)) best = { per: e.v / n, id: cid, n }; } if (!best) return null; id = best.id; k = q / best.n; }
+    const e = estBuy(id); if (!e.v) any = true;
+    cost += e.v * k; parts.push({ id, k, v: e.v, src: e.src });
+    const s = staleInfo(id); if (s) warn.push(s);
+  }
+  for (const [id, q] of r.out) {
+    const e = estSell(id); if (!e.v) any = true;
+    sell += e.v * q; tax += Engine.tax(e.v) * q; outs.push({ id, q, v: e.v, src: e.src });
+    const s = staleInfo(id); if (s) warn.push(s);
+  }
+  if (r.fee) cost += r.fee;
+  return { cost, sell, tax, profit: sell - tax - cost, parts, outs, warn, missing: any };
+}
+
 // ---------- item page: every way to trade this item, side by side, live ----------
 // Shows flipping the item itself, making it from parts, splitting it, and what it is a part of,
 // so a "make it" pick is never mistaken for "buy the finished item".
@@ -629,58 +679,58 @@ function waysFor(id) {
     if (r.off) return;
     const outHas = r.out.some((o) => o[0] === id), inHas = r.in.some((x) => x[0] === id);
     if (!outHas && !inHas) return;
-    const c = Engine.byKey('r' + i);
-    if (!c || c.hidden) { if (outHas) make.push({ none: true, r, key: 'r' + i }); return; }
-    if (outHas) make.push(c); else use.push(c);
+    const c = Engine.byKey('r' + i), x = (!c || c.hidden) ? { none: true, r, key: 'r' + i, c } : c;
+    (outHas ? make : use).push(x);
   });
-  return { make: make.sort((a, b) => (b.none ? -1e15 : b.profit) - (a.none ? -1e15 : a.profit)), use: use.sort((a, b) => b.profit - a.profit).slice(0, 4) };
+  const pf = (x) => (x.none ? (recipeFromLast(x.r) || { profit: -1e15 }).profit - 1e12 : x.profit);
+  return { make: make.sort((a, b) => pf(b) - pf(a)), use: use.sort((a, b) => pf(b) - pf(a)).slice(0, 4) };
 }
 function wayRow(o) {
-  const v = o.none ? ['risk', 'No price now'] : o.profit <= 0 ? ['bad', 'Loses money'] : o.risky ? ['risk', 'Risky'] : ['ok', 'Good'];
-  if (o.none) return '<a class="way risk' + (o.here ? ' here' : '') + '" href="' + o.href + '"><div class="row"><span class="wyk">' + o.kind + '</span><span class="wyv">' + v[1] + '</span></div><div class="m" style="font-weight:600">' + o.title + '</div><div class="xs mut">' + o.note + '</div></a>';
+  const v = o.profit <= 0 ? ['bad', 'Loses money'] : o.old ? ['risk', 'Old prices'] : o.risky ? ['risk', 'Risky'] : ['ok', 'Good'];
   return '<a class="way ' + v[0] + (o.here ? ' here' : '') + (o.best ? ' best' : '') + '" href="' + o.href + '">' +
     '<div class="row"><span class="wyk">' + o.kind + (o.best ? ' · best way now' : '') + (o.here ? ' · this page' : '') + '</span><span class="wyv">' + v[1] + '</span></div>' +
     '<div class="m" style="font-weight:600">' + o.title + '</div>' +
     '<div class="wyl"><span>Buy</span><span>' + o.buy + '</span></div><div class="wyl"><span>Sell</span><span>' + o.sell + '</span></div>' +
     '<div class="wyl"><span>GE tax</span><span class="num r">' + full(-o.tax) + '</span></div>' +
-    '<div class="wyl tot"><span>Profit each</span><span class="num ' + (o.profit > 0 ? 'g' : 'r') + '">' + FS(o.profit) + '</span></div>' +
-    (o.note ? '<div class="xs mut">' + o.note + '</div>' : '') + '</a>';
+    '<div class="wyl tot"><span>Profit each' + (o.old ? ' (from last recorded prices)' : '') + '</span><span class="num ' + (o.profit > 0 ? 'g' : 'r') + '">' + FS(o.profit) + '</span></div>' +
+    (o.note ? '<div class="xs mut">' + o.note + '</div>' : '') + (o.warn || []).map((w) => w.html).join('') + '</a>';
 }
+const tagSrc = (src) => src === 'live' ? '' : ' <span class="xs r">' + (src === 'none' ? 'no price' : 'last recorded') + '</span>';
 function waysCard(id, curKey) {
-  const p = Engine.price(id); if (!p) return '';
-  const nm = esc(Engine.name(id)), rows = [], w = waysFor(id);
-  // 1. flip the item itself
-  // real offer prices for the numbers; the safer pick price decides Good or Risky
-  const fc = Engine.calcFlip(id), rs = p.rawSell || p.sell, t = Engine.tax(rs), fp = rs - t - p.buy, safeP = p.sell - Engine.tax(p.sell) - p.buy;
-  const fr = fp <= 0 ? null : fc && fc.risky ? fc.risky : safeP <= 0 ? ['only profits if it sells at the very top of its usual price'] : !fc ? ['not enough trades to count on it'] : null;
-  rows.push({ kind: 'Flip it', title: 'Buy ' + nm + ', sell ' + nm, href: '#/item/' + (fc ? fc.key : 'i' + id), here: curKey === 'f' + id || curKey === 'i' + id,
-    buy: '<span class="num">' + full(p.buy) + '</span> <span class="xs mut">offer</span>', sell: '<span class="num">' + full(rs) + '</span> <span class="xs mut">offer</span>', tax: t, profit: fp, risky: fr,
-    note: fp <= 0 ? 'The gap between buy and sell is smaller than the 2% tax. Buying ' + nm + ' to resell loses money right now.' : fr ? 'Risky: ' + esc(fr.join(', ')) + '.' : 'Instant sale instead: ' + FS(p.low - Engine.tax(p.low) - p.buy) + ' each.' });
-  // 2. make it from parts / get it by splitting something
-  for (const c of w.make.slice(0, 3)) {
-    if (c.none) {
-      const pn = c.r.in.map((x) => typeof x[0] === 'string' ? x[0] : Engine.name(x[0])), miss = c.r.in.filter((x) => { if (typeof x[0] === 'string') return false; const q = Engine.price(x[0]); return !q || q.age > 3600; }).map((x) => Engine.name(x[0]));
-      rows.push({ kind: 'Make it from parts', title: 'Buy ' + esc(pn.join(' + ')) + ', make ' + nm, href: '#/item/' + c.key, here: curKey === c.key, buy: esc(pn.join(' + ')), sell: nm, tax: 0, profit: 0, risky: null, none: true,
-        note: 'No trade in the last hour for ' + esc(miss.join(', ') || 'a part') + ', so this cannot be worked out. Do not buy the finished ' + nm + ' for this: you buy the parts.' });
-      continue;
+  const nm = esc(Engine.name(id)), rows = [], w = waysFor(id), p = Engine.price(id);
+  // 1. flip the item itself (live numbers, or the last recorded ones with a heads-up)
+  const fc = p ? Engine.calcFlip(id) : null, b = estBuy(id), s = estSell(id), t = Engine.tax(s.v), fp = s.v - t - b.v;
+  const safeP = p ? p.sell - Engine.tax(p.sell) - p.buy : fp, sw = staleInfo(id);
+  const fr = fp <= 0 ? null : fc && fc.risky ? fc.risky : safeP <= 0 ? ['only profits if it sells at the very top of its usual price'] : !fc ? ['not enough recent trades to count on it'] : null;
+  if (b.v || s.v) rows.push({ kind: 'Flip it', title: 'Buy ' + nm + ', sell ' + nm, href: '#/item/' + (fc ? fc.key : 'i' + id), here: curKey === 'f' + id || curKey === 'i' + id,
+    buy: '<span class="num">' + full(b.v) + '</span> <span class="xs mut">offer</span>' + tagSrc(b.src), sell: '<span class="num">' + full(s.v) + '</span> <span class="xs mut">offer</span>' + tagSrc(s.src), tax: t, profit: fp, risky: fr, old: !p || (sw && sw.old > 3600), warn: sw ? [sw] : [],
+    note: fp <= 0 ? 'The gap between buy and sell is smaller than the 2% tax. Buying ' + nm + ' to resell loses money right now.' : fr ? 'Risky: ' + esc(fr.join(', ')) + '.' : p ? 'Instant sale instead: ' + FS(p.low - Engine.tax(p.low) - p.buy) + ' each.' : '' });
+  // 2. make it from parts / split something into it, and 3. use it as a part
+  const recRow = (x, kind, title) => {
+    if (x.none) {
+      const e = recipeFromLast(x.r); if (!e) return null;
+      return { kind, title, href: '#/item/' + x.key, here: curKey === x.key, old: true, warn: e.warn,
+        buy: e.parts.map((q) => esc(Engine.name(q.id)) + (q.k !== 1 ? ' x' + (Math.round(q.k * 100) / 100) : '') + ' <span class="num">' + full(q.v * q.k) + '</span>' + tagSrc(q.src)).join('<br>') + (e.parts.length > 1 ? '<br><b>total <span class="num">' + full(e.cost) + '</span></b>' : ''),
+        sell: e.outs.map((q) => esc(Engine.name(q.id)) + (q.q !== 1 ? ' x' + q.q : '') + ' <span class="num">' + full(q.v * q.q) + '</span>' + tagSrc(q.src)).join('<br>'), tax: e.tax, profit: e.profit,
+        note: (x.r.lv ? 'Needs ' + esc(String(x.r.lv)) + '. ' : '') + 'Some prices here are not live, so treat this as a rough guide and check the heads-up below before buying anything.' + (kind === 'Make it from parts' ? ' Do NOT buy the finished ' + nm + ' for this: you buy the parts.' : '') };
     }
-    const parts = c.ins.filter((x) => !x.rune);
-    rows.push({ kind: c.type === 'disassembly' ? 'Split something into it' : 'Make it from parts', title: c.type === 'disassembly' ? esc(finalName(c)) : 'Buy ' + esc(parts.map((x) => Engine.name(x.id)).join(' + ')) + ', make ' + nm,
-      href: '#/item/' + c.key, here: curKey === c.key, buy: parts.map((x) => esc(Engine.name(x.id)) + ' <span class="num">' + full(x.cost) + '</span>').join('<br>') + (parts.length > 1 ? '<br><b>total <span class="num">' + full(c.cost) + '</span></b>' : ''),
-      sell: esc(c.outs.map((o) => o.label).join(' + ')) + ' <span class="num">' + full(c.sell) + '</span>', tax: c.tax, profit: c.profit, risky: c.risky,
-      note: (c.req ? 'Needs ' + esc(String(c.req)) + '. ' : '') + (c.risky && c.profit > 0 ? esc(c.risky.join(', ')) + '.' : 'Do NOT buy the finished ' + nm + ' for this: you buy the parts.') });
-  }
-  // 3. it is a part of something else
-  for (const c of w.use) {
-    rows.push({ kind: 'Use it as a part', title: esc(finalName(c)), href: '#/item/' + c.key, here: curKey === c.key,
-      buy: esc(c.ins.filter((x) => !x.rune).map((x) => Engine.name(x.id)).join(' + ')) + ' <span class="num">' + full(c.cost) + '</span>', sell: esc(c.outs.map((o) => o.label).join(' + ')) + ' <span class="num">' + full(c.sell) + '</span>',
-      tax: c.tax, profit: c.profit, risky: c.risky, note: c.req ? 'Needs ' + esc(String(c.req)) + '.' : '' });
-  }
-  const good = rows.filter((r) => r.profit > 0 && !r.risky).sort((a, b) => b.profit - a.profit)[0];
+    const c = x, parts = c.ins.filter((y) => !y.rune), warn = [];
+    for (const y of c.ins.concat(c.outs)) { if (y.rune) continue; const si = staleInfo(y.id); if (si) warn.push(si); }
+    return { kind, title, href: '#/item/' + c.key, here: curKey === c.key, risky: c.risky, warn, old: warn.some((q) => q.old > 3600),
+      buy: parts.map((y) => esc(Engine.name(y.id)) + (y.qty !== 1 ? ' x' + (Math.round(y.qty * 100) / 100) : '') + ' <span class="num">' + full(y.cost) + '</span>').join('<br>') + (parts.length > 1 ? '<br><b>total <span class="num">' + full(c.cost) + '</span></b>' : ''),
+      sell: esc(c.outs.map((o) => o.label).join(' + ')) + ' <span class="num">' + full(c.sell) + '</span>', tax: c.tax, profit: c.profit,
+      note: (c.req ? 'Needs ' + esc(String(c.req)) + '. ' : '') + (c.risky && c.profit > 0 ? 'Risky: ' + esc(c.risky.join(', ')) + '. ' : '') + (kind === 'Make it from parts' ? 'Do NOT buy the finished ' + nm + ' for this: you buy the parts.' : '') };
+  };
+  const nameOf = (x) => x.none ? x.r.in.map((y) => typeof y[0] === 'string' ? (Engine.COMP[y[0]] || {}).label || y[0] : Engine.name(y[0])) : x.ins.filter((y) => !y.rune).map((y) => Engine.name(y.id));
+  const isSplit = (x) => (x.none ? x.r.t : x.type) === 'disassembly';
+  for (const x of w.make.slice(0, 3)) { const r = recRow(x, isSplit(x) ? 'Split something into it' : 'Make it from parts', isSplit(x) ? 'Split ' + esc(nameOf(x).join(' + ')) + ' into parts' : 'Buy ' + esc(nameOf(x).join(' + ')) + ', make ' + nm); if (r) rows.push(r); }
+  for (const x of w.use) { const r = recRow(x, 'Use it as a part', esc(x.none ? x.r.n : finalName(x))); if (r) rows.push(r); }
+  if (!rows.length) return '<section class="card ways"><h2>Ways to trade ' + nm + '</h2><div class="stale">' + ICON.warn + '<div>No trade of ' + nm + ' on record at all. There is no price to work from, so do not buy it to flip.</div></div></section>';
+  const good = rows.filter((r) => r.profit > 0 && !r.risky && !r.old).sort((a, b) => b.profit - a.profit)[0];
   if (good) good.best = true;
   const head = good ? 'Best right now: <b>' + good.kind.toLowerCase() + '</b> <span class="num g">' + FS(good.profit) + '</span> each' : '<span class="r">No safe way to profit from ' + nm + ' right now.</span>';
-  return '<section class="card ways" aria-label="Ways to trade this item"><div class="row"><h2>Ways to trade ' + nm + '</h2><span class="xs mut">live</span></div><p class="s" style="margin:0">' + head + '</p>' +
-    '<div class="waylist">' + rows.map(wayRow).join('') + '</div><p class="note" style="margin:0">All numbers are per item, after the 2% GE tax, at today\'s offer prices.</p></section>';
+  return '<section class="card ways" aria-label="Ways to trade this item"><div class="row"><h2>Ways to trade ' + nm + '</h2><span class="xs mut">' + (p ? 'live' : 'last recorded') + '</span></div><p class="s" style="margin:0">' + head + '</p>' +
+    '<div class="waylist">' + rows.map(wayRow).join('') + '</div><p class="note" style="margin:0">All numbers are per item, after the 2% GE tax, at offer prices. Red boxes mark prices that are old or items that trade slowly.</p></section>';
 }
 
 // ---------- favourites ----------
@@ -1115,7 +1165,7 @@ function vItem(key) {
       '<div class="line s mut"><span>Worst if stuck (sell parts back now)</span><span class="num r">' + full(-c.stuck * amt) + '</span></div>' +
       '<div class="line s mut"><span>If you sell instantly instead</span><span class="num ' + (c.instantProfit >= 0 ? 'g' : 'r') + '">' + (c.instantProfit >= 0 ? '+' : '') + full(c.instantProfit) + ' each</span></div></section>';
     h += '<section style="display:flex;flex-direction:column;gap:8px" aria-label="What to buy"><h2>What to buy</h2>' + c.ins.map((x) =>
-      '<a class="item" style="flex-direction:row;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px" href="#/item/i' + x.id + '"><div style="min-width:0"><div class="m" style="font-weight:600">' + esc(x.label) + '</div><div class="xs mut">Now ' + F(x.p.low) + ' – ' + F(x.p.high) + ' · ' + ago(x.p.fresh) + '</div>' + (x.rune || c.kind !== 'recipe' ? '' : '<div class="xs" style="color:var(--gold2)">Never pay more than ' + F(x.unit + c.profit / x.qty) + ' each (above it you lose money)</div>') + '</div><div class="num m" style="font-weight:600">' + full(x.cost) + '</div></a>').join('') +
+      '<a class="item" style="flex-direction:row;justify-content:space-between;align-items:center;padding:10px 12px;border-radius:12px" href="#/item/i' + x.id + '"><div style="min-width:0"><div class="m" style="font-weight:600">' + esc(x.label) + '</div><div class="xs mut">Now ' + F(x.p.low) + ' – ' + F(x.p.high) + ' · ' + ago(x.p.fresh) + '</div>' + (x.rune || c.kind !== 'recipe' ? '' : '<div class="xs" style="color:var(--gold2)">Never pay more than ' + F(x.unit + c.profit / x.qty) + ' each (above it you lose money)</div>') + '</div><div class="num m" style="font-weight:600">' + full(x.cost) + '</div></a>' + (x.rune ? '' : ((staleInfo(x.id) || {}).html || ''))).join('') +
       (c.type === 'ge_set' ? '<p class="note" style="margin:0">Then talk to a Grand Exchange clerk, choose Sets, and put the pieces together.</p>' : '') + '</section>';
   } else {
     h += '<section class="card"><h2>Right now</h2><div class="grid2"><div class="cell"><div class="k">Instant buy</div><div class="v">' + full(p0.high) + '</div></div><div class="cell"><div class="k">Instant sell</div><div class="v">' + full(p0.low) + '</div></div></div>' +
