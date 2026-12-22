@@ -371,3 +371,10 @@ a.item{-webkit-user-drag:none}
   #app{max-width:1500px}
   .list{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
 }
+/* v25: offer filled banners */
+#fills{position:fixed;left:50%;transform:translateX(-50%);top:calc(10px + env(safe-area-inset-top,0px));width:calc(100% - 20px);max-width:520px;display:flex;flex-direction:column;gap:8px;z-index:30;pointer-events:none}
+.fill{pointer-events:auto;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;background:#2A2215;border:1px solid var(--gold);box-shadow:0 8px 30px #000b;color:var(--tx);text-decoration:none;animation:fillin .35s cubic-bezier(.2,.9,.3,1.15)}
+.fill img{width:34px;height:34px;flex:none}
+.fill .g{color:var(--green)}.fill .r{color:var(--red)}
+@keyframes fillin{from{transform:translateY(-120%);opacity:0}to{transform:none;opacity:1}}
+@media (min-width:900px){#fills{top:64px}}

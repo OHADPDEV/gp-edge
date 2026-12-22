@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v24';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v25';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
@@ -329,9 +329,33 @@ function celebrateSales(st) {
   localStorage.setItem('gpe-lastsale', newest);
   if (!seen || newest <= seen) return;
   const fresh = r.filter((x) => x.t > seen), known = fresh.filter((x) => x.pr != null), sum = known.reduce((a, x) => a + x.pr, 0);
-  if (known.length && sum > 0) { confetti(); toast('Sold ' + fresh[0].n + (fresh.length > 1 ? ' and ' + (fresh.length - 1) + ' more' : '') + ': ' + FS(sum) + ' profit!'); }
-  else if (known.length) toast('Sold ' + fresh[0].n + ': ' + FS(sum) + '. Not every trade wins; check Favourites for your overall stats.');
-  else toast('Sold ' + fresh[0].n + ' for ' + F(fresh[0].p) + '.');
+  if (known.length && sum > 0) confetti();
+  // v25: one notification per filled sell offer (in the app, and as a phone / PC pop-up when allowed)
+  fresh.slice(0, 3).reverse().forEach((x) => { const id = idByName(x.n); notifyFill('Sell offer filled', 'Sold ' + full(x.q) + ' x ' + x.n + ' at ' + full(x.p) + (x.pr != null ? ' · ' + (x.pr >= 0 ? 'profit ' : 'loss ') + FS(x.pr) : ''), id ? '#/item/i' + id : '#/trades', x.pr == null ? '' : x.pr >= 0 ? 'g' : 'r'); });
+  if (fresh.length > 3) notifyFill('More offers filled', (fresh.length - 3) + ' more sales. See Trades.', '#/trades', '');
+}
+// v25: filled buy offers, from the buy log the PC watcher publishes
+function notifyBuys(st) {
+  const b = ((st && st.buys) || []).slice().sort((x, y) => x.t - y.t); if (!b.length) return;
+  const newest = b[b.length - 1].t, seen = +localStorage.getItem('gpe-lastbuy') || 0;
+  localStorage.setItem('gpe-lastbuy', newest);
+  if (!seen || newest <= seen) return;
+  const fresh = b.filter((x) => x.t > seen);
+  fresh.slice(-3).forEach((x) => notifyFill('Buy offer filled', 'Bought ' + full(x.q) + ' x ' + x.n + (x.p ? ' at ' + full(x.p) : '') + '. Tap for the live price and your position.', '#/item/i' + x.it, ''));
+  if (fresh.length > 3) notifyFill('More offers filled', (fresh.length - 3) + ' more buys. See Trades.', '#/trades', '');
+}
+// A banner at the top of the app (stays 8s, tap to open the item) plus a system pop-up if allowed in Settings.
+function notifyFill(title, body, href, cls) {
+  let box = $('#fills'); if (!box) { box = document.createElement('div'); box.id = 'fills'; document.body.appendChild(box); }
+  const el = document.createElement('a'); el.className = 'fill'; el.href = href;
+  el.innerHTML = '<img src="icons/logo-coin.png" alt=""><div style="min-width:0"><div class="xs mut">Coffer · ' + esc(title) + '</div><div class="s' + (cls ? ' ' + cls : '') + '" style="font-weight:600">' + esc(body) + '</div></div>';
+  el.onclick = () => el.remove();
+  box.prepend(el); while (box.children.length > 3) box.lastChild.remove();
+  setTimeout(() => el.remove(), 8000);
+  if (navigator.vibrate) try { navigator.vibrate(40); } catch (e) { /* not supported */ }
+  if (S.sysNotif && 'Notification' in window && Notification.permission === 'granted' && navigator.serviceWorker) {
+    navigator.serviceWorker.ready.then((reg) => reg.showNotification('Coffer: ' + title, { body, icon: 'icons/icon-192.png', badge: 'icons/favicon.png', tag: 'fill-' + Date.now(), data: { href } })).catch(() => { /* no pop-up, banner still shown */ });
+  }
 }
 // Rank arrows: compare with the order before the last price refresh.
 function withRanks(list, rows) {
@@ -932,7 +956,7 @@ function openCombos() {
     const have = haveFor(c, hold), r = Engine.rescue(c, have);
     const key = real.map((x) => x.id).sort().join(',');
     const score = missing.length ? r.finishNow.total : 1e15;
-    if (!best[key] || best[key].score < score) best[key] = { c, r, missing, real, score, n: 0 };
+    if (!best[key] || best[key].score < score) best[key] = { c, r, have, missing, real, score, n: 0 };
     best[key].n++;
   }
   // a part already used in a ready combo is not "stuck" in another one
@@ -948,11 +972,94 @@ function combosCard(short) {
       return '<a class="card info" href="#/item/' + x.c.key + '"><div class="m" style="font-weight:600">Ready to combine: ' + esc(x.c.name) + '</div><div class="s soft">' +
         (gain > 0 ? 'You have every part. Combined it sells for ' + F(gain) + ' more than the parts one by one.' : 'You have every part, but the parts sell for ' + F(-gain) + ' more on their own. Sell them separately.') + '</div></a>';
     }
-    const opts = rescueOptions(x.r), b = opts[0], many = x.n > 1 && x.real.length === 1;
+    const pp = profitPlans(x.c, x.r, x.have).plans[0], b = pp || { t: 'Hold for a better price', total: 0 }, many = x.n > 1 && x.real.length === 1;
     return '<a class="card warn" href="' + (many ? '#/stuck/' + x.real[0].id : '#/rescue/' + x.c.key + '/' + x.real[0].id) + '"><div class="m" style="font-weight:600">' + ICON.warn + ' ' + (many ? 'You have ' + esc(Engine.name(x.real[0].id)) + ' without its partner' : 'You have part of ' + esc(x.c.name)) + '</div>' +
       '<div class="s soft">' + (many ? 'Best combo for it now: ' + esc(x.c.name) + ' (missing ' : 'Have: ' + esc(x.real.map((y) => Engine.name(y.id)).join(', ')) + '. Missing: ') + esc(x.missing.map((y) => y.label).join(', ')) + (many ? ')' : '') + '.</div>' +
-      '<div class="s">Best now: <b>' + b.t + '</b> <span class="num ' + (b.total >= 0 ? 'g' : 'r') + '">' + FS(b.total) + '</span> · tap for options</div></a>';
+      '<div class="s">' + (pp ? 'Best way to profit: <b>' + esc(b.t) + '</b> <span class="num g">' + FS(b.total) + '</span>' : '<b>No profit price in the last 24 hours yet.</b> Hold it') + ' · tap for options</div></a>';
   }).join('');
+}
+// ---------- v25 profit plans: ways out of a stuck trade that make money, from the last 24 hours of real trades ----------
+// Hourly prices (wiki 1h timeseries, shared with the item graph). Loads once, then the screen redraws.
+function hist7(id) {
+  const k = id + '|1h', c = HCACHE[k];
+  if (!c) {
+    HCACHE[k] = { loading: true };
+    loadHist(id, '1h').then((d) => { HCACHE[k] = { d, at: Date.now() }; if (['rescue', 'stuck', 'now', 'trades'].includes(UI.route) && !typing()) render(); })
+      .catch((e) => { HCACHE[k] = { err: e.message, at: Date.now() }; });
+    return null;
+  }
+  if (c.err) return { err: true, hi: [], lo: [] };
+  if (!c.d) return null;
+  const now = Date.now() / 1000, pts = c.d.filter((x) => now - x.timestamp <= 86400);   // last 24 hours only: Ohad holds at most a day / overnight
+  return { hi: pts.filter((x) => x.avgHighPrice).map((x) => ({ p: x.avgHighPrice, t: x.timestamp })), lo: pts.filter((x) => x.avgLowPrice).map((x) => ({ p: x.avgLowPrice, t: x.timestamp })) };
+}
+const pctl = (a, q) => { const s = a.map((x) => x.p).sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))] : null; };
+const shareOf = (a, f) => (a.length ? a.filter(f).length / a.length : 0);
+const lastWhen = (a, f) => { for (let i = a.length - 1; i >= 0; i--) if (f(a[i])) return a[i].t; return 0; };
+// lowest sell price that gets back what you paid after GE tax
+function beSell(paid) { let t = paid < 50 ? Math.ceil(paid) : Math.min(Math.ceil(paid / 0.98), Math.ceil(paid + 5e6)); while (t - Engine.tax(t) < paid) t++; return t; }
+const chanceTxt = (ch, last) => 'It traded there in ' + Math.round(ch * 100) + '% of hours in the last 24 hours' + (last ? ', most recently ' + agoLong(Date.now() / 1000 - last) + ' ago' : '') + (last && Date.now() / 1000 - last > 6 * 3600 ? '. Not reached in the last 6 hours, so it needs the price to climb back.' : '. Usually fills within ~' + T(Math.min(1440, 60 / Math.max(ch, 1 / 24))) + '.');
+// Sell what you hold at a price it really reached: picks the best mix of profit and how often it got there.
+function holdSellPlan(items) {
+  let total = 0, ch = 1, last = Infinity; const cmds = [], parts = [];
+  for (const it of items) {
+    const H = hist7(it.id); if (!H) return { loading: true };
+    if (!H.hi.length) return null;
+    let best = null;
+    for (const q of [0.4, 0.55, 0.7, 0.85, 0.95]) {
+      const T0 = pctl(H.hi, q); if (!T0) continue;
+      const pr = (T0 - Engine.tax(T0) - it.paid) * it.q, c = shareOf(H.hi, (x) => x.p >= T0);
+      if (pr > 0 && c >= 1 / 12 && (!best || pr * Math.sqrt(c) > best.pr * Math.sqrt(best.c))) best = { T: T0, pr, c, last: lastWhen(H.hi, (x) => x.p >= T0) };
+    }
+    if (!best) return { none: true, be: beSell(it.paid), beCh: shareOf(H.hi, (x) => x.p >= beSell(it.paid)), beLast: lastWhen(H.hi, (x) => x.p >= beSell(it.paid)) };
+    total += best.pr; ch = Math.min(ch, best.c); last = Math.min(last, best.last);
+    cmds.push('s ' + Engine.name(it.id) + ' x' + Math.max(1, Math.ceil(it.q - 1e-9)) + ' ' + Math.round(best.T));
+    parts.push(Engine.name(it.id) + ' at ' + full(best.T) + (it.q > 1 ? ' each' : ''));
+  }
+  return { k: 'holdSell', t: 'Sell at a profit price', d: 'List ' + parts.join(' and ') + ' and let it fill. ' + chanceTxt(ch, last), total, ch, cmds };
+}
+// Finish the combo, but buy the missing parts with a low offer at a price they really dropped to this week.
+function lowOfferPlan(c, r) {
+  const sellNet = c.sell - c.tax; let runes = 0; const miss = [];
+  for (const m of r.missing) { if (m.x.rune) { runes += m.x.p.buy * m.q; continue; } const H = hist7(m.x.id); if (!H) return { loading: true }; if (!H.lo.length) return null; miss.push({ m, H }); }
+  let best = null;
+  for (const q of [0.6, 0.45, 0.3, 0.2, 0.1, 0.05]) {
+    let cost = runes, ch = 1, last = Infinity; const px = [];
+    for (const { m, H } of miss) { const v = pctl(H.lo, q); px.push(v); cost += v * m.q; ch = Math.min(ch, shareOf(H.lo, (x) => x.p <= v)); last = Math.min(last, lastWhen(H.lo, (x) => x.p <= v)); }
+    const total = sellNet - r.paid - cost;
+    if (total > 0 && ch >= 1 / 12 && (!best || total * Math.sqrt(ch) > best.total * Math.sqrt(best.ch))) best = { total, ch, last, px };
+  }
+  if (!best) return null;
+  const cmds = miss.map(({ m }, i) => 'b ' + Engine.name(m.x.id) + ' x' + Math.max(1, Math.ceil(m.q - 1e-9)) + ' ' + Math.round(best.px[i]));
+  return { k: 'lowOffer', t: 'Finish with a low buy offer', d: 'Offer ' + miss.map(({ m }, i) => full(best.px[i]) + ' for ' + Engine.name(m.x.id)).join(', ') + ' (now ' + miss.map(({ m }) => F(m.x.p.low)).join(', ') + '), combine and sell at ~' + F(c.sell) + '. ' + chanceTxt(best.ch, best.last), total: best.total, ch: best.ch, cmds };
+}
+// The same part also goes into other combos: one of them may pay right now.
+function otherComboPlans(c, have) {
+  const ids = Object.keys(have).map(Number), out = [];
+  for (const o of Engine.allRecipes(true)) {
+    if (o.cat !== 'combine' || o.type === 'disassembly' || o.key === c.key || !ids.every((id) => o.ins.some((x) => x.id === id))) continue;
+    const rr = Engine.rescue(o, have), now = rr.finishNow.total, off = rr.finishOffer.total;
+    const useOff = off > now * 1.1 && rr.finishOffer.min <= 60, v = useOff ? off : now;
+    if (v <= 0) continue;
+    out.push({ k: 'other', t: 'Make ' + o.name + ' instead', d: 'Your part also goes into ' + o.name + '. Buy ' + rr.missing.map((m) => m.x.label).join(' + ') + (useOff ? ' with offers' : ' at the instant price') + ', combine, sell at ~' + F(o.sell) + '. About ' + T(useOff ? rr.finishOffer.min : rr.finishNow.min) + '.',
+      total: v, ch: useOff ? 0.6 : 0.9, href: '#/item/' + o.key, cmds: rr.missing.filter((m) => !m.x.rune).map((m) => 'b ' + Engine.name(m.x.id) + ' x' + Math.max(1, Math.ceil(m.q - 1e-9)) + ' ' + Math.round(useOff ? m.x.p.buy : m.x.p.high)) });
+  }
+  return out.sort((a, b) => b.total - a.total).slice(0, 2);
+}
+// Every way to come out ahead, best first. score = profit, lowered for prices that are rarely reached.
+function profitPlans(c, r, have) {
+  const plans = [], held = r.held.filter((h) => !h.x.comp).map((h) => ({ id: h.x.id, q: h.q, paid: h.pu }));
+  const a = r.missing.length ? lowOfferPlan(c, r) : null, b = held.length ? holdSellPlan(held) : null;
+  const instant = [r.finishNow, r.finishOffer].map((x, i) => (x.total > 0 ? { k: i ? 'finishOffer' : 'finishNow', t: i ? 'Finish with buy offers' : 'Finish it now', d: i ? 'Offer the normal price for the missing part and wait, then combine and sell.' : 'Buy the missing part at the instant price, combine, sell.', total: x.total, ch: i ? 0.7 : 0.95, cmds: rescueCmds(c, r, i ? 'finishOffer' : 'finishNow') } : null));
+  for (const p of [instant[0], instant[1], a, b].concat(otherComboPlans(c, have))) if (p && p.total > 0) plans.push(p);
+  plans.forEach((p) => { p.score = p.total * Math.sqrt(Math.min(1, p.ch)); });
+  plans.sort((x, y) => y.score - x.score);
+  return { plans, loading: !!((a && a.loading) || (b && b.loading)), be: b && b.none ? b : null };
+}
+function planCard(p, best) {
+  return '<section class="card opt' + (best ? ' best' : '') + '"><div class="row"><h2>' + esc(p.t) + '</h2>' + (best ? '<span class="tag safe">Recommended</span>' : '') + '</div>' +
+    '<div class="row end"><div class="s mut">' + esc(p.d) + '</div><div style="text-align:right;flex:none"><div class="num g" style="font-weight:700;font-size:1.15rem">' + FS(p.total) + '</div><div class="xs mut">profit</div></div></div>' +
+    (p.cmds && p.cmds.length ? '<div class="xs mut">' + p.cmds.map(esc).join('<br>') + '</div><div class="btns"><button class="btn' + (best ? '' : ' ghost') + ' small" data-act="rdo" data-cmds="' + esc(JSON.stringify(p.cmds)) + '">I will do this: watch these offers</button>' + (p.href ? '<a class="btn ghost small" href="' + p.href + '">See it</a>' : '') + '</div>' : '') + '</section>';
 }
 function rescueOptions(r) {
   const o = [
@@ -999,15 +1106,23 @@ function vRescue(arg) {
   }).join('') + '</section>';
   if (!r.held.length) return h + '<div class="empty">Tap the parts you already have.</div></div>';
   if (!r.missing.length) return h + '<section class="card info"><h2>You have everything</h2><p class="m soft" style="margin:0">Combine it and sell at ' + F(c.sell) + '. Profit about ' + FS(c.sell - c.tax - r.paid) + '.</p><a class="btn" href="#/item/' + c.key + '">How to combine it</a></section></div>';
+  // v25: profit first. Loss exits are only a fallback, folded away, never "Recommended".
+  const pp = profitPlans(c, r, have);
+  h += '<h2 style="margin:4px 0 0">Ways to make a profit</h2>';
+  if (pp.plans.length) h += pp.plans.map((p, i) => planCard(p, i === 0)).join('');
+  else if (pp.loading) h += '<section class="card"><p class="m soft" style="margin:0">Checking the last 24 hours of prices for a profit price…</p></section>';
+  else h += '<section class="card opt best"><div class="row"><h2>Hold it: no profit price in the last 24 hours yet</h2><span class="tag">Best for now</span></div><p class="m soft" style="margin:0;line-height:1.45">Neither finishing nor selling made money at any price it traded at in the last 24 hours. ' +
+    (pp.be ? 'To get your money back, list your part at <b class="num">' + full(pp.be.be) + '</b> (break-even after tax). ' + (pp.be.beCh > 0 ? 'It traded there in ' + Math.round(pp.be.beCh * 100) + '% of hours in the last 24 hours' + (pp.be.beLast ? ', last ' + agoLong(Date.now() / 1000 - pp.be.beLast) : '') + '.' : 'It has not been that high in the last 24 hours.') : '') +
+    ' I will show a profit way here as soon as prices allow one.</p>' +
+    (pp.be ? '<button class="btn small" data-act="rdo" data-cmds="' + esc(JSON.stringify(r.held.filter((x) => !x.x.comp).map((x) => 's ' + Engine.name(x.x.id) + ' x' + Math.max(1, Math.ceil(x.q - 1e-9)) + ' ' + beSell(x.pu)))) + '">List at break-even</button>' : '') + '</section>';
   const opts = rescueOptions(r);
-  h += opts.map((o) => {
+  h += '<details class="card"><summary class="row"><h2>If you need the GP now</h2><span class="s mut">these lose money</span></summary>' + opts.filter((o) => o.total <= 0).map((o) => {
     const cmds = rescueCmds(c, r, o.k);
-    return '<section class="card opt' + (o.best ? ' best' : '') + '"><div class="row"><h2>' + o.t + '</h2>' + (o.best ? '<span class="tag safe">Recommended</span>' : '') + '</div>' +
-      '<div class="row end"><div class="s mut">' + esc(o.d) + '</div><div style="text-align:right;flex:none"><div class="num ' + (o.total >= 0 ? 'g' : 'r') + '" style="font-weight:700;font-size:1.15rem">' + FS(o.total) + '</div><div class="xs mut">~' + T(o.min) + '</div></div></div>' +
-      (o.best ? '<p class="note" style="margin:0">' + WHY[o.k] + '</p>' : '') +
-      (cmds.length ? '<div class="xs mut">' + cmds.map(esc).join('<br>') + '</div><button class="btn' + (o.best ? '' : ' ghost') + ' small" data-act="rdo" data-cmds="' + esc(JSON.stringify(cmds)) + '">I will do this: watch these offers</button>' : '') + '</section>';
-  }).join('');
-  h += '<p class="note">Totals are for the whole combo, after GE tax, counting what you paid. Instant means buying from or selling to the current best offer.</p></div>';
+    return '<div class="opt"><div class="row"><b class="s">' + o.t + '</b><span class="num ' + (o.total >= 0 ? 'g' : 'r') + '" style="font-weight:700">' + FS(o.total) + '</span></div>' +
+      '<div class="xs mut">' + esc(o.d) + ' ~' + T(o.min) + '</div>' +
+      (cmds.length ? '<div class="xs mut">' + cmds.map(esc).join('<br>') + '</div><button class="btn ghost small" data-act="rdo" data-cmds="' + esc(JSON.stringify(cmds)) + '">I will do this</button>' : '') + '</div>';
+  }).join('') + '</details>';
+  h += '<p class="note">Totals are for the whole combo, after GE tax, counting what you paid. Profit prices come from the last 24 hours of real trades; how often it traded there tells you how likely an offer fills.</p></div>';
   return h;
 }
 // One item: which combos it belongs to, or (for a plain flip) the way out.
@@ -1032,10 +1147,16 @@ function vStuck(id) {
     const relist = off && off.s === 's' ? ['cancel ' + off.i] : [];
     opts.push({ t: 'Sell now at ' + F(p.low), v: now, d: 'Sold in minutes to the current best buyer.', cmds: relist.concat(['s ' + nm + ' x' + q + ' ' + Math.round(p.low)]) });
     opts.push({ t: 'List at ' + F(p.sell), v: slow, d: 'The normal sell price. About ' + T(Engine.sideMin(0.25 * p.hv / q)) + ' to sell.', cmds: relist.concat(['s ' + nm + ' x' + q + ' ' + Math.round(p.sell)]) });
+    // v25: a sell price it really reached in the last 24 hours that makes a profit goes first
+    const hp = holdSellPlan([{ id, q, paid }]);
+    if (hp && hp.total > 0 && hp.total > Math.max(now, slow)) opts.unshift({ t: 'List at ' + F(+hp.cmds[0].split(' ').pop()) + ' for a profit', v: hp.total, d: hp.d, cmds: relist.concat(hp.cmds) });
+    else if (hp && hp.loading) opts.push({ t: 'Checking the last 24 hours of prices…', v: 0, d: 'Looking for a sell price that makes a profit.', cmds: [] });
+    else if (hp && hp.none && Math.max(now, slow) < 0) opts.unshift({ t: 'Hold, then list at ' + F(hp.be) + ' to break even', v: 0, d: 'No profit price in the last 24 hours yet. ' + (hp.beCh > 0 ? 'It traded at ' + full(hp.be) + ' or more in ' + Math.round(hp.beCh * 100) + '% of hours in the last 24 hours.' : 'It has not been that high in the last 24 hours.'), cmds: relist.concat(['s ' + nm + ' x' + q + ' ' + hp.be]) });
   }
-  const bi = hh.tag === 'crash' ? 0 : opts.length > 1 && opts[1].v > opts[0].v + Math.abs(opts[0].v) * 0.1 ? 1 : 0;
+  let bi = hh.tag === 'crash' ? 0 : opts.length > 1 && opts[1].v > opts[0].v + Math.abs(opts[0].v) * 0.1 ? 1 : 0;
+  if (opts[0] && opts[0].v >= 0 && opts[bi].v < opts[0].v) bi = 0;   // never recommend a loss over a profit or break-even
   h += (recs.length ? '<h2>Or, as a plain flip</h2>' : '') + (hh.tag ? '<div class="tags">' + heatTag(hh.tag) + '<span class="s soft">' + HEAT[hh.tag].d + '</span></div>' : '');
-  h += opts.map((o, i) => '<section class="card opt' + (i === bi ? ' best' : '') + '"><div class="row"><h2>' + esc(o.t) + '</h2>' + (i === bi ? '<span class="tag safe">Recommended</span>' : '') + '</div><div class="row end"><div class="s mut">' + esc(o.d) + '</div><div class="num ' + (o.v >= 0 ? 'g' : 'r') + '" style="font-weight:700;flex:none">' + FS(o.v) + '</div></div>' +
+  h += opts.map((o, i) => '<section class="card opt' + (i === bi ? ' best' : '') + '"><div class="row"><h2>' + esc(o.t) + '</h2>' + (i === bi ? '<span class="tag ' + (o.v < 0 ? '' : 'safe') + '">' + (o.v < 0 ? 'Smallest loss' : 'Recommended') + '</span>' : '') + '</div><div class="row end"><div class="s mut">' + esc(o.d) + '</div><div class="num ' + (o.v >= 0 ? 'g' : 'r') + '" style="font-weight:700;flex:none">' + FS(o.v) + '</div></div>' +
     '<button class="btn' + (i === bi ? '' : ' ghost') + ' small" data-act="rdo" data-cmds="' + esc(JSON.stringify(o.cmds)) + '">I will do this</button></section>').join('');
   return h + '</div>';
 }
@@ -1494,6 +1615,9 @@ function vSettings() {
     sw('onlySafe', S.onlySafe, 'Only safe flips', 'Hide trades that lose money if you sell instantly') +
     sw('skipTax', S.skipTax, 'Skip tax-heavy items', 'Hide items where the GE tax is bigger than your profit') +
     '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">Cards show</span><div class="seg in">' + [['simple', 'Simple'], ['full', 'Full details']].map(([v, l]) => '<button class="' + ((S.detail || 'simple') === v ? 'on' : '') + '" data-act="detail" data-v="' + v + '">' + l + '</button>').join('') + '</div><span class="xs mut">Simple keeps cards clean; the prices and meters of every item are inside the item page. Full also shows them on the cards.</span></div></section>';
+  h += '<section class="card" aria-label="Coffer notifications" style="gap:0"><h2 style="margin-bottom:4px">Coffer notifications</h2>' +
+    '<div class="set"><div><div class="t">Offer filled pop-ups from Coffer</div><div class="d">' + (!('Notification' in window) ? 'This browser has no pop-ups; you still get the banner inside the app.' : Notification.permission === 'denied' ? 'Blocked in your phone or browser settings. Allow notifications for Coffer there, then turn this on.' : 'A banner inside the app always shows when a buy or sell offer fills. This also shows a phone or PC pop-up with the Coffer logo while Coffer is open. Closed app: the ntfy alert from your PC covers it.') + '</div></div><button class="sw" role="switch" aria-checked="' + !!(S.sysNotif && 'Notification' in window && Notification.permission === 'granted') + '" aria-label="Offer filled pop-ups" data-act="sysNotif"></button></div>' +
+    '<button class="btn ghost small" data-act="testFill" style="margin-top:8px">Show a test notification</button></section>';
   h += '<section class="card" aria-label="Alerts" style="gap:0"><h2 style="margin-bottom:4px">Alerts (sent by your PC to the ntfy app)</h2>' +
     sw('fill', S.alerts.fill, 'Bought or sold', 'With price, tax and profit or loss', 'alerts') +
     sw('slow', S.alerts.slow, 'Offer not filling', 'After 15 min, with a price that fills now', 'alerts') +
@@ -1609,6 +1733,14 @@ const ACT = {
   showN: (el) => { S.showN = +el.dataset.v; save(); render(); },
   heatf: (el) => { S.heatFilter = el.dataset.v; save(); render(); },
   // v24 saved filters: chips change a draft; Save / Show puts it to use and refreshes the list
+  sysNotif: async () => {
+    if (!('Notification' in window)) return toast('This browser has no pop-ups. The in-app banner still shows.');
+    if (S.sysNotif && Notification.permission === 'granted') { S.sysNotif = false; save(); render(); return toast('Pop-ups off. The in-app banner still shows.'); }
+    let p = Notification.permission; if (p === 'default') { try { p = await Notification.requestPermission(); } catch (e) { p = 'denied'; } }
+    S.sysNotif = p === 'granted'; save(); render(); toast(p === 'granted' ? 'Pop-ups on. Filled offers now show a Coffer notification.' : 'Notifications are blocked for Coffer in your settings.');
+  },
+  testFill: () => notifyFill('Buy offer filled', 'Test: bought 1 x Amulet of torture at 16,144,532. This is how a filled offer looks.', '#/trades', ''),
+
   fd: (el) => { UI.fd = UI.fd || curF(); const k = el.dataset.k; let v = el.dataset.v; if (['time', 'minProfit', 'maxLoss', 'minVol'].includes(k)) v = +v; UI.fd[k] = v; if (k !== 'risk') UI.fd.filt = true; UI.filtersOpen = true; UI.fdelArm = ''; render(); },
   fdsw: (el) => { UI.fd = UI.fd || curF(); UI.fd[el.dataset.k] = !UI.fd[el.dataset.k]; UI.filtersOpen = true; render(); },
   fnew: () => { UI.fd = UI.fd || curF(); UI.fd.filt = true; UI.fname = ''; UI.filtersOpen = true; if (!['combine', 'flips', 'skilling'].includes(UI.route)) { location.hash = '#/flips'; return; } render(); const d = $('[data-filters]'); if (d) d.scrollIntoView({ block: 'start', behavior: 'smooth' }); },
@@ -1807,12 +1939,13 @@ async function refreshSync(force) {
   const st = Sync.state;
   try { adoptCfg(st); } catch (e) { console.error(e); }
   try { celebrateSales(st); } catch (e) { console.error(e); }
+  try { notifyBuys(st); } catch (e) { console.error(e); }
   if (st && st.reply && st.reply.t > UI.lastReply && UI.lastReply) toast(st.reply.msg.slice(0, 160));
   if (st && st.reply) UI.lastReply = st.reply.t;
   if ((force || (st && st.at !== before)) && !typing()) render();
 }
 setInterval(() => { if (!document.hidden) refreshPrices(false); }, 60000);
-setInterval(() => { if (!document.hidden) refreshSync(false); }, 45000);
+setInterval(() => { if (!document.hidden) refreshSync(false); }, 20000);   // v25: fills show in the app within ~20s
 setInterval(() => { if (!document.hidden && !typing()) { const l = $('.live'); if (l) l.outerHTML = liveLine(); } }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshPrices(false); refreshSync(false); } });
 
