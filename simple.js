@@ -61,7 +61,7 @@ function vNowSimple() {
   const held = st ? [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos && !comboOf(x.id) && !isHiddenPos(x.id)) : [];
   const big = held.filter((x) => !isSmallPos(x.pos)), small = held.filter((x) => isSmallPos(x.pos));
   if (held.length) h += '<section>' + sHead('Your positions', '<a class="s gold" href="#/trades">All trades</a>') + big.slice(0, 6).map((x) => {
-    const pz = x.pos; return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) : 'Buy offer waiting', v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
+    const pz = x.pos; return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + ' · sell at <b class="sa-p">' + F(saSell(x.id)) + '</b>' : 'Buy offer waiting', v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
   }).join('') + smallLine(small) + '</section>';
   // picks that match what makes you money
   // v32: "More options" keeps loading picks as you scroll: the safe ones first, then everything else profitable (marked Riskier)
@@ -70,10 +70,10 @@ function vNowSimple() {
   if (N > safe.length) { const seen = new Set(safe.map((x) => x.c.key)); pool = safe.concat(picks('combine').concat(picks('flips')).filter((x) => !seen.has(x.c.key)).sort((a, b) => b.score - a.score).map((x) => Object.assign(x, { fit: fitsRecord(x.c), extra: true }))); }
   const best = pool.slice(0, N);
   h += '<section>' + sHead('Picks for you', '<a class="s gold" href="#/discover">See all</a>') +
-    (best.length ? best.map((x, i) => sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: x.extra && isRisky(x) ? 'Riskier' : x.fit.bad.length ? '' : 'Fits you', s: (x.c.cat === 'combine' ? 'Combo' : 'Flip') + ' ' + speedTag(x.c.t1) + ' · each ' + profRange(x.c), v: FS(x.p.total), cls: 'up' })).join('')
+    (best.length ? best.map((x, i) => sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: x.extra && isRisky(x) ? 'Riskier' : x.fit.bad.length ? '' : 'Fits you', s: saRow(x.c, ''), v: FS(x.p.total), cls: 'up' })).join('')
       : '<p class="s mut">Nothing safe fits right now. Check again in a few minutes.</p>') +
     (N < safe.length + 1 || pool.length > N ? '<button class="btn ghost smore" data-act="homeMore" data-auto="1">More options</button>' : '') +
-    '<p class="xs mut" style="margin:6px 2px 0">Sorted by what has made you money: combos first, done within an hour. Each = profit per item, selling at once to selling patiently.' + (N > safe.length ? ' After the ' + safe.length + ' safe picks come the rest, riskier ones marked.' : '') + '</p></section>';
+    '<p class="xs mut" style="margin:6px 2px 0">Sorted by what has made you money: combos first, done within an hour. Prices and profit are the stay ahead ones: your offers sit just in front of other flippers.' + (N > safe.length ? ' After the ' + safe.length + ' safe picks come the rest, riskier ones marked.' : '') + '</p></section>';
   h += '<!--glance--><section class="sglance">' + sHead('Today at a glance') + hourTiles() + winLossCard() + '</section>';
   h += '<button class="btn ghost small sadv" data-act="advHome">Advanced home</button>';
   return h;
@@ -89,7 +89,7 @@ function vDiscover() {
     '<button class="chip ' + (UI.showF ? 'on' : '') + '" data-act="showF">Filters' + (S.filt ? ' (on)' : '') + '</button></div>' + sortNote() + profLine();
   if (UI.showF) h += filterBar() + filterPanel();
   // v55: the "combos win 83%" note moved to Profile (less text above the list)
-  h += '<section class="slist">' + (shown.length ? shown.map((x, i) => { const f = fitsRecord(x.c); return sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: !f.bad.length ? 'Fits you' : isRisky(x) ? 'Riskier' : '', s: speedTag(x.c.t1) + ' · each ' + profRange(x.c) + ' · buy ' + F(x.c.cost), v: FS(x.p.total), cls: 'up' }); }).join('')
+  h += '<section class="slist">' + (shown.length ? shown.map((x, i) => { const f = fitsRecord(x.c); return sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: !f.bad.length ? 'Fits you' : isRisky(x) ? 'Riskier' : '', s: saRow(x.c, ''), v: FS(x.p.total), cls: 'up' }); }).join('')
     : '<div class="empty">Nothing ' + (S.filt ? 'fits your filters' : 'profitable') + ' right now.</div>') + '</section>';
   if (rows.length > N) h += '<button class="btn ghost smore" data-act="showN" data-v="' + (N + 25) + '" data-auto="1">More options (' + (rows.length - N) + ' more)</button>';
   return h;
@@ -256,7 +256,7 @@ function vBest() {
   h += '<section class="slist">' + b.list.map(({ x, tt }, i) => {
     const c = x.c, parts = c.ins.filter((y) => !y.rune);
     return '<a class="sbest" href="#/item/' + c.key + '"><div class="sb-n">' + (i + 1) + '</div><div class="sr-l"><div class="sr-t">' + esc(shortName(c)) + ' <span class="sbadge">' + (c.cat === 'combine' ? 'Combo' : 'Flip') + '</span></div>' +
-      '<div class="sr-s">' + (parts.length > 1 ? 'Buy ' + parts.map((y) => esc(y.label) + ' at ' + F(y.p.buy)).join(', ') : 'Buy ' + full(tt.amt) + ' at ' + full(c.cost)) + ' · sell ' + (c.outs.length === 1 ? 'at ' + full(c.outs[0].p.sell) : 'all') + '</div>' +
+      '<div class="sr-s">' + (parts.length > 1 ? 'Buy ' + parts.map((y) => esc(y.label) + ' at ' + F(y.unit)).join(', ') : 'Buy ' + full(tt.amt) + ' at ' + full(c.cost)) + ' · sell ' + (c.outs.length === 1 ? 'at ' + full(c.outs[0].p.sell) : 'all') + '</div>' +
       '<div class="sr-s">' + full(tt.amt) + ' × ' + FS(tt.total / tt.amt) + ' = ' + FS(tt.total) + ' ÷ ' + T(tt.min) + ' · ' + c.slots + ' slot' + (c.slots === 1 ? '' : 's') + '</div></div>' +
       '<div class="pill up">' + FS(tt.perHour) + '/hr</div></a>';
   }).join('') + '</section>';
@@ -325,9 +325,9 @@ function vItemSimple(key) {
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
   h += '<div class="stitle"><h1>' + esc(c ? shortName(c) : Engine.name(id)) + '</h1><div class="s mut">' + (c ? esc(howTo(c)) : 'Plain item') + '</div></div>';
   // v33: buy limit, how many an hour, profit an hour (a plain item is priced as a flip)
-  const lim0 = Engine.limit(id), hc = c || Engine.calcFlip(id) || (p ? { ins: [{ p, qty: 1 }], outs: [{ p, qty: 1 }], limit: lim0, profit: 0, cost: p.buy, t1: 1e9 } : null), hr = hourly(hc), lim = hc ? hc.limit : lim0;
+  const lim0 = Engine.limit(id), hc = c || Engine.byKey('f' + id) || (p ? { ins: [{ p, qty: 1 }], outs: [{ p, qty: 1 }], limit: lim0, profit: 0, cost: p.buy, t1: 1e9 } : null), hr = hourly(hc), lim = hc ? hc.limit : lim0;
   h += '<div class="shrs"><span><b>' + (lim ? full(lim) : 'No') + '</b> buy limit' + (lim ? ' / 4h' : '') + '</span>' +
-    (hr ? '<span>Buy <b>~' + perH(hr.buy) + '</b>/hr</span><span>Sell <b>~' + perH(hr.sell) + '</b>/hr</span><span class="' + (hr.perHour > 0 ? 'g' : 'mut') + '"><b>' + (hr.perHour > 0 ? FS(hr.perHour) : '–') + '</b>/hr ' + (c && c.kind !== 'flip' ? 'profit' : 'flipping') + '</span>' : '<span class="mut">No profitable flip right now</span>') + '</div>' +
+    (hr ? '<span>Buy <b>' + (hr.buy >= 1 ? '~' : '') + perH(hr.buy) + '</b>/hr</span><span>Sell <b>' + (hr.sell >= 1 ? '~' : '') + perH(hr.sell) + '</b>/hr</span><span class="' + (hr.perHour > 0 ? 'g' : 'mut') + '"><b>' + (hr.perHour > 0 ? FS(hr.perHour) : '–') + '</b>/hr ' + (c && c.kind !== 'flip' ? 'profit' : 'flipping') + '</span>' : '<span class="mut">No profitable flip right now</span>') + '</div>' +
     (hr && hr.perHour > 0 ? '<div class="xs mut" style="margin:-2px 0 4px">' + full(hr.amt) + ' at ' + FS(hr.total / hr.amt) + ' = ' + FS(hr.total) + ' profit ÷ ' + T(hr.min) + ' to buy and sell = ' + FS(hr.perHour) + '/hr</div>' : '');
   // v31: price the sale from today's real sales (fast / medium / patient), not one flat average
   const held = !c && p ? posFor([id]) : null, paidEach = held && held.held ? held.cost / held.held : 0;
@@ -1184,11 +1184,11 @@ limInfo = function (id) {
 const USE47 = { at: -1, m: {}, all: [] };
 function usesOf(id) {
   const at = (Engine.st.at && Engine.st.at.latest) || 0, sAt = (Sync.cached() || {}).at || 0;
-  if (USE47.at !== at || USE47.sAt !== sAt) { USE47.at = at; USE47.sAt = sAt; USE47.m = {}; USE47.all = Engine.allRecipes(true).filter((c) => c.kind === 'recipe' && !c.ammo); }
+  if (USE47.at !== at || USE47.sAt !== sAt) { USE47.at = at; USE47.sAt = sAt; USE47.m = {}; USE47.all = Engine.allRecipes(true).filter((c) => c.kind === 'recipe' && !c.ammo).map(AH); }
   if (USE47.m[id]) return USE47.m[id];
-  const p = Engine.price(id), pz = posFor([id]), paid = pz && pz.held ? pz.cost / pz.held : 0, each = paid || (p ? p.buy : 0);
+  const p = Engine.price(id), pz = posFor([id]), paid = pz && pz.held ? pz.cost / pz.held : 0, each = paid || (p ? saBuy(id) : 0);
   /* every sale priced the same way as the Stay ahead card: one tick under the other sellers, never under the usual sell price */
-  const sp = (x) => { const a = aheadSell(x, null); return a ? a.p : (Engine.price(x) || {}).sell || 0; };
+  const sp = (x) => saSell(x) || 0;
   const sell1 = p ? sp(id) : 0, flip = p ? sell1 - Engine.tax(sell1, id) - each : null, list = [];
   for (const c of USE47.all) {
     const part = c.ins.find((x) => x.id === id && !x.rune); if (!part || c.outs.some((o) => o.id === id)) continue;
@@ -1472,7 +1472,7 @@ const _usesOf50 = usesOf;
 usesOf = function (id) {
   const u = _usesOf50(id); if (u._v50) return u; u._v50 = true;
   const keys = Object.keys(Engine.COMP).filter((k) => Engine.COMP[k].src.some((s) => s[0] === id)); if (!keys.length) return u;
-  const sp = (x) => { const a = aheadSell(x, null); return a ? a.p : (Engine.price(x) || {}).sell || 0; };
+  const sp = (x) => saSell(x) || 0;
   for (const c of USE47.all) {
     const part = c.ins.find((x) => x.comp && keys.includes(x.comp)); if (!part || part.id === id) continue;   // already counted when this piece is the cheapest
     const n = Engine.COMP[part.comp].src.find((s) => s[0] === id)[1], qty = part.compQty / n;
@@ -1487,7 +1487,7 @@ usesOf = function (id) {
 const _sRow50 = sRow;
 sRow = function (o) {
   let h = _sRow50(o);
-  if (!o.href || !/^#\/item\/r\d+$/.test(o.href)) return h;
+  if (S.simple || !o.href || !/^#\/item\/r\d+$/.test(o.href)) return h;   /* v63: the simple rows show buy, sell and profit; the margin is on the item page */
   try { const c = Engine.byKey(o.href.slice(7)); if (c && c.cost > 0) h = h.replace(/(<div class="sr-s">[\s\S]*?)(<\/div>)/, '$1 · <span class="' + (c.profit / c.cost >= 0.01 ? 'g' : '') + '">' + (c.profit / c.cost * 100).toFixed(1) + '% margin</span>$2'); } catch (e) { console.error(e); }
   return h;
 };
@@ -1521,7 +1521,7 @@ function recWeight(c) {
   return (b.wc[c.key] = Math.max(0.4, Math.min(1.8, w)));
 }
 // the sort keys use the weight too (combined sorting runs inside picks)
-SORTK.profit.v = (x) => x.p.total * recWeight(x.c);
+SORTK.profit.v = (x) => rkOf(x) * recWeight(x.c);
 SORTK.best.v = (x) => x.score * recWeight(x.c);
 const _picks51 = picks;
 picks = function (cat, a, b) {
@@ -1529,7 +1529,7 @@ picks = function (cat, a, b) {
   r.forEach((x) => { x.rw = recWeight(x.c); x.score *= x.rw; });
   const ks = curSorts(); if (ks.length !== 1 || (ks[0] !== 'profit' && ks[0] !== 'best')) return r;
   const grp = !b && (S.risk || 'first') === 'first' ? (x) => (isRisky(x) ? 1 : 0) : () => 0;
-  const key = ks[0] === 'profit' ? (x) => x.p.total * x.rw : (x) => x.score;
+  const key = ks[0] === 'profit' ? (x) => rkOf(x) * x.rw : (x) => x.score;
   return r.map((x, i) => [x, i]).sort((p, q) => grp(p[0]) - grp(q[0]) || key(q[0]) - key(p[0]) || p[1] - q[1]).map((p) => p[0]);
 };
 // best plan (hourly rate) leans the same way
@@ -1694,7 +1694,7 @@ comboRows = function () {
   return '<section>' + sHead('Your combos') + combos.map((x) => {
     const t = myTrade(x.c), ready = !x.missing.length, v = t ? t.total : 0, n = (x.alts || []).length;
     const more = n > 1 ? ' <span class="xs mut">(best of ' + n + ')</span>' : '';
-    return sRow({ href: '#/item/' + x.c.key, t: x.c.name.replace(/ \(from .*\)$/, ''), badge: ready ? 'Ready' : '', s: (ready ? '<b class="gold">Make and sell at ' + F(x.c.sell) + '</b>' : 'Still to buy: ' + esc(x.missing.map((y) => y.label.replace(/ \(.*\)$/, '')).join(', '))) + more, v: FS(v), cls: pillCls(v) });
+    return sRow({ href: '#/item/' + x.c.key, t: x.c.name.replace(/ \(from .*\)$/, ''), badge: ready ? 'Ready' : '', s: (ready ? '<b class="gold">Make and sell at ' + F(AH(x.c).sell) + '</b>' : 'Still to buy: ' + x.missing.map((y) => esc(y.label.replace(/ \(.*\)$/, '')) + ' at <b class="sa-p">' + F(saBuy(y.id)) + '</b>').join(', ') + ' &#8594; sell <b class="sa-p">' + F(AH(x.c).sell) + '</b>') + more, v: FS(v), cls: pillCls(v) });
   }).join('') + '</section>';
 };
 
@@ -1803,7 +1803,7 @@ function slowPicksCard() {
   let pool = []; try { pool = picks('combine').concat(picks('flips')); } catch (e) { return ''; }
   const list = pool.filter((x) => x.c.t1 > 90 && x.p.total >= 100000 && !isRisky(x)).sort((a, b) => b.p.total - a.p.total).slice(0, 4);
   if (!list.length) return '';
-  return '<section>' + sHead('Slower, bigger profit') + list.map((x) => sRow({ href: '#/item/' + x.c.key, id: x.c.outs[0].id, t: shortName(x.c), s: (x.c.cat === 'combine' ? 'Combo' : 'Flip') + ' ' + speedTag(x.c.t1) + ' · each ' + profRange(x.c), v: FS(x.p.total), cls: 'up' })).join('') +
+  return '<section>' + sHead('Slower, bigger profit') + list.map((x) => sRow({ href: '#/item/' + x.c.key, id: x.c.outs[0].id, t: shortName(x.c), s: saRow(x.c, ''), v: FS(x.p.total), cls: 'up' })).join('') +
     '<p class="xs mut" style="margin:6px 2px 0">These take longer to buy and sell, but pay more. Good for a slot you can leave alone.</p></section>';
 }
 const _vNowSimple54 = vNowSimple;
@@ -1962,7 +1962,7 @@ function wsVerdict(id, cost) {
 function waitSellCard(id) {
   const pz = posFor([id]); if (!pz || !pz.held || comboOf(id)) return '';   /* parts of a set you are building: the Stuck screen covers those */
   const cost = pz.cost / pz.held, p = Engine.price(id); if (!p) return '';
-  const patient = p.sell - Engine.tax(p.sell, id) - cost, now = p.low - Engine.tax(p.low, id) - cost;
+  const s63 = saSell(id), patient = s63 - Engine.tax(s63, id) - cost, now = p.low - Engine.tax(p.low, id) - cost;
   if (patient >= 0) return '';   /* not under water: nothing to decide */
   const v = wsVerdict(id, cost);
   const head = '<section class="card swait"><div class="row"><h2>Wait or sell?</h2>' + (v && v.t ? '<span class="ws-v ws-' + v.k + '">' + v.t + '</span>' : '') + '</div>';
@@ -1982,7 +1982,7 @@ if (!S.v59) { S.useGp = false; S.sorts = ['profit']; S.sort = 1; S.recRank = fal
 const _picks59 = picks;
 picks = function (cat, a, b) {
   const r = _picks59(cat, a, b); if (!ALLV || a) return r;
-  const val = (x) => (x.p && isFinite(x.p.total) ? x.p.total : x.c.profit), ks = curSorts();
+  const val = (x) => (x.p && isFinite(rkOf(x)) ? rkOf(x) : x.c.profit), ks = curSorts();
   if (ks.length === 1 && ks[0] === 'profit') return r.slice().sort((x, y) => val(y) - val(x) || y.c.profit - x.c.profit);
   return r.filter((x) => x.c.profit > 0).concat(r.filter((x) => x.c.profit <= 0).sort((x, y) => val(y) - val(x)));   /* other sorts: losers still at the bottom */
 };
@@ -2261,7 +2261,125 @@ const _picks62 = picks;
 picks = function (cat, a, b) {
   const r = _picks62(cat, a, b); if (!ALLV || a) return r;
   let fixed = false;
-  r.forEach((x) => { if (x.p && (!x.p.amt || !x.p.total) && x.c.profit) { x.p = Object.assign({}, x.p, { total: x.c.profit, amt: 1, one: true }); fixed = true; } });
+  r.forEach((x) => { if (x.p && (!x.p.amt || !x.p.total) && x.c.profit) { x.p = Object.assign({}, x.p, { total: x.c.profit, amt: 1, one: true }); x.rk = x.c.odd ? x.c.plain : x.c.profit; fixed = true; } });
   const ks = curSorts(); if (!fixed || ks.length !== 1 || ks[0] !== 'profit') return r;
-  return r.slice().sort((x, y) => y.p.total - x.p.total);
+  return r.slice().sort((x, y) => rkOf(y) - rkOf(x));
 };
+
+// ======================= v63: the stay-ahead prices are THE prices. Lists, positions, combos and the top of every item use them; fast / predicted come second =======================
+/* LITE = read only the price history already on the phone: a list of thousands of items never downloads anything */
+let LITE = false;
+const cached63 = (id, step, maxAge) => { const c = HCACHE[id + '|' + step]; return c && c.d && (!c.at || Date.now() - c.at < maxAge) ? c.d : null; };
+const _hist563 = hist5;
+hist5 = function (id) {
+  if (!LITE) return _hist563(id);
+  const d = cached63(id, '5m', 9e5); if (!d) return null; const now = Date.now() / 1000;
+  return d.filter((x) => x.avgHighPrice && now - x.timestamp <= 3 * 3600).map((x) => ({ p: x.avgHighPrice, t: x.timestamp, v: x.highPriceVolume || 0 }));
+};
+const _raw563 = raw5;
+raw5 = function (id) { return LITE ? cached63(id, '5m', 9e5) : _raw563(id); };
+const _hist763 = hist7;
+hist7 = function (id) { return LITE && !cached63(id, '1h', 1e12) ? null : _hist763(id); };
+const SA63 = { k: '', b: new Map(), s: new Map(), c: new Map() };
+function saMemo() {
+  const k = Engine.st.at.latest + '|' + Engine.st.at.vol + '|' + ((Sync.cached() || {}).at || 0);
+  if (SA63.k !== k) { SA63.k = k; SA63.b.clear(); SA63.s.clear(); SA63.c.clear(); }
+  return SA63;
+}
+const hAt = (id) => { const a = HCACHE[id + '|5m'], b = HCACHE[id + '|1h']; return ((a && a.at) || 0) + '.' + ((b && b.at) || 0); };
+function saGet(map, id, f) {
+  const v = hAt(id), m = map.get(id); if (m && m.v === v) return m.p;
+  const was = LITE; LITE = true; let p = null; try { p = f(); } finally { LITE = was; }
+  map.set(id, { v, p }); return p;
+}
+/* the two prices to put in the GE */
+function saBuyX(id) { return saGet(saMemo().b, +id, () => aheadBuy(+id)); }
+function saSellX(id) { return saGet(saMemo().s, +id, () => { const t = sellTiers(+id, 0, 1); return aheadSell(+id, t && t.list ? t : null); }); }
+function saBuy(id) { const a = saBuyX(id); return a ? a.p : (Engine.price(id) || {}).buy || 0; }
+function saSell(id) { const a = saSellX(id); return a ? a.p : (Engine.price(id) || {}).sell || 0; }
+/* a trade (flip, combo, set) with every part and the sale at the stay-ahead price. odd = the last sale was far above the usual price */
+function AH(c) {
+  if (!c || c.sa) return c;
+  const memo = saMemo().c, v = c.outs.concat(c.ins).map((x) => (x.rune ? '' : hAt(x.id))).join(), m = memo.get(c.key);
+  if (m && m.v === v) return m.r;
+  let cost = (c.runeCost || 0) + (c.fee || 0), sell = 0, tx = 0;
+  const ins = c.ins.map((x) => { if (x.rune) return x; const u = saBuy(x.id); cost += u * x.qty; return Object.assign({}, x, { unit: u, cost: u * x.qty }); });
+  const outs = c.outs.map((o) => { const u = saSell(o.id), t = Engine.tax(u, o.id); sell += u * o.qty; tx += t * o.qty; return Object.assign({}, o, { unit: u, tax: t }); });
+  const profit = sell - tx - cost, r = Object.assign({}, c, { sa: true, ins, outs, cost, sell, tax: tx, profit, plain: c.profit, plainSell: c.sell, roi: cost > 0 ? profit / cost : 0, odd: c.sell > 0 && sell > c.sell * 1.03 });
+  memo.set(c.key, { v, r }); return r;
+}
+const _byKey63 = Engine.byKey;
+Engine.byKey = function (key) { return AH(_byKey63(key)); };
+const rkOf = (x) => (x.rk != null && x.c.odd ? x.rk : x.p.total);
+
+/* one card line: what to buy at, what to sell at, profit each */
+profRange = function (c) { const p = AH(c).profit; return '<b class="' + (p >= 0 ? 'g' : 'r') + '">' + FS(p) + '</b>'; };
+function saRow(c0, pre) {
+  const c = AH(c0), many = c.ins.filter((x) => !x.rune).length > 1;
+  return '<span class="sa-line">' + (many ? 'Parts ' : 'Buy ') + '<b class="sa-p">' + F(c.cost) + '</b> &#8594; sell <b class="sa-p">' + F(c.sell) + '</b></span>' + pre + profRange(c) + ' each ' + speedTag(c.t1) + (c.odd ? ' · <span class="sa-odd">last sale unusually high</span>' : '');
+}
+
+/* the top of every item and combo: everything needed to place the offers, before anything else */
+function saTop(key) {
+  const c = Engine.byKey(key[0] === 'i' ? 'f' + key.slice(1) : key); if (!c || c.outs.length !== 1 && !c.outs.length) return '';
+  const o = c.outs[0], id = o.id, combo = c.kind !== 'flip', parts = c.ins.filter((x) => !x.rune);
+  const pz = combo ? null : posFor([id]), held = pz && pz.held ? pz.held : 0, paid = held ? pz.cost / held : 0;
+  const mt = combo ? myTrade(c) : null, col = (v) => (v >= 0 ? 'g' : 'r'), pc = (v, base) => (base > 0 ? ' <span class="sa-pc">' + (v >= 0 ? '+' : '') + (v / base * 100).toFixed(1) + '%</span>' : '');
+  const net = c.sell - c.tax, bx = combo ? null : saBuyX(id), sx = saSellX(id);
+  const lim = limFor(combo ? c : null, id), left = c.limit ? (lim && lim.q ? Math.max(0, (lim.lim || 0) - lim.q) : null) : null;
+  const s = liveSides(id) || {}, h = Engine.heat(c), mine = held ? net - paid : null;
+  const big = held ? mine : c.profit, warn = [];
+  if (c.odd) warn.push('The last sale was unusually high. The usual sell price is about ' + full(Math.round(c.plainSell)) + ' (' + FS(c.plain) + ' each).');
+  if (Math.max(ageMin(s.ht), ageMin(s.lt)) >= 60) warn.push('Old price: last bought ' + T(ageMin(s.ht)) + ' ago, last sold ' + T(ageMin(s.lt)) + ' ago. Do a price check first.');
+  if (h && h.tag === 'crash') warn.push('The price is falling fast.'); else if (h && h.tag === 'lava') warn.push('Everyone is on it right now: the margin can close fast.');
+  if (!held && c.profit < 0) warn.push('Loses money at these prices. Skip it for now.');
+  let r = '<section class="card satop" aria-label="Stay ahead prices"><div class="row"><h2>Stay ahead</h2><span class="s">' + speedTag(c.t1) + '</span></div>' +
+    '<div class="sa-two"><div><div class="xs mut">' + (combo ? 'Parts cost' : 'Buy at') + '</div><div class="sa-big">' + full(Math.round(c.cost)) + '</div></div><div><div class="xs mut">Sell at</div><div class="sa-big">' + full(Math.round(o.unit)) + '</div></div></div>' +
+    '<div class="sa-pr"><span class="sa-v ' + col(big) + '">' + FS(big) + '</span>' + pc(big, held ? paid : c.cost) + '<span class="s mut">' + (held ? 'each on what you paid, after tax' : 'profit each, after tax') + '</span></div>';
+  if (held) r += '<div class="line s"><span>You hold ' + full(Math.round(held * 100) / 100) + ' at ' + full(Math.round(paid)) + '</span><b class="num ' + col(mine) + '">' + (held > 1 ? 'total ' + FS(mine * held) : '') + '</b></div><div class="line s mut"><span>Buying more now</span><span class="num ' + col(c.profit) + '">' + FS(c.profit) + ' each</span></div>';
+  const part = combo ? null : comboOf(id), pt = part ? myTrade(part.c) : null;   /* a part of a set you are building: what the finished set makes */
+  if (pt) r += '<a class="line s sa-set" href="#/item/' + part.c.key + '"><span>Finish the ' + esc(part.c.name.replace(/ \(from .*\)$/, '')) + '</span><b class="num ' + col(pt.total) + '">' + FS(pt.total) + ' &#8250;</b></a>';
+  if (mt && mt.bought.length) r += '<div class="line s"><span>With what you already paid</span><b class="num ' + col(mt.total) + '">' + FS(mt.total) + '</b></div>';
+  if (combo && parts.length > 1) r += '<div class="sa-parts"><div class="xs mut">Buy offer for each part</div>' + parts.map((x) => '<div class="line s"><span>' + esc(Engine.name(x.id)) + (Math.abs(x.qty - 1) > 1e-6 ? ' x' + full(Math.round(x.qty * 100) / 100) : '') + '</span><b class="num">' + full(Math.round(x.unit)) + '</b></div>').join('') + '</div>';
+  r += '<div class="sa-f"><div><div class="xs mut">Buy limit</div><b>' + (c.limit ? (left != null ? full(left) + ' of ' + full(lim.lim) + ' left' : full(c.limit)) : 'None') + '</b></div><div><div class="xs mut">Full limit</div><b class="' + col(c.profit) + '">' + (c.limit ? FS(c.profit * c.limit) : '–') + '</b></div><div><div class="xs mut">Last trade</div><b>' + T(Math.max(1, Math.min(ageMin(s.ht), ageMin(s.lt)))) + ' ago</b></div></div>';
+  if (warn.length) r += warn.map((w) => '<p class="s sa-w">' + w + '</p>').join('');
+  const why = [bx && !held ? 'Buy: ' + bx.why : '', sx ? 'Sell: ' + sx.why : ''].filter(Boolean).join('. ');
+  return r + (why ? '<p class="xs mut" style="margin:0">' + why + '.</p>' : '') + '</section>';
+}
+/* second place: the rushed prices, for when waiting is not an option */
+fastBox = function (c) {
+  let n = null; try { n = comboNums(c); } catch (e) { return ''; } if (!n || !isFinite(n.worst)) return '';
+  const fs = typeof c.instantProfit === 'number' ? c.instantProfit : null;
+  const box = (k, v, d) => '<div class="fb-c"><div class="xs mut">' + k + '</div><div class="num ' + (v >= 0 ? 'g' : 'r') + '">' + FS(v) + '</div><div class="xs soft">' + d + '</div></div>';
+  return '<section class="card fastbox"><div class="row"><h2>If you are in a hurry</h2><span class="xs mut">per item</span></div><div class="fb">' + box('Stay ahead', c.profit, 'offers on both sides') + (fs != null ? box('Sell at once', fs, 'buy with offers, sell now') : '') + box('Fast trade', n.worst, 'buy now and sell now') + '</div></section>';
+};
+const cut63 = (h, start) => { const i = h.indexOf(start); if (i < 0) return [h, '']; const j = h.indexOf('</section>', i) + 10; return [h.slice(0, i) + h.slice(j), h.slice(i, j)]; };
+const _vItem63 = vItem;
+vItem = function (key) {
+  let h = _vItem63(key); if (!key) return h;
+  try {
+    const top = saTop(key); if (!top) return h;
+    const i = h.indexOf('<div class="stitle">');
+    if (i >= 0) {
+      h = h.replace(/<div class="sbig[^"]*">[^<]*<\/div><div class="s mut" style="margin-top:-6px">[\s\S]*?<\/div>/, '')   /* the predicted number that used to be on top */
+        .replace(/<div class="grid3 sstats"><div><div class="xs mut">Buy at<\/div>[\s\S]*?Time<\/div><div class="num">[^<]*<\/div><\/div><\/div>/, '');
+      h = cut63(h, '<section class="card sahead">')[0];
+      const [a, fb] = cut63(h, '<section class="card fastbox">'); h = a;
+      if (fb) { const t = h.indexOf('<section class="card stiers">'), b = h.indexOf('<div class="btns">'), at = t >= 0 ? t : b; h = at < 0 ? h + fb : h.slice(0, at) + fb + h.slice(at); }
+      const j = h.indexOf('</div></div>', i) + 12; h = h.slice(0, j) + top + h.slice(j);
+    } else { const j = h.indexOf('<section class="card livecard"'); h = j < 0 ? h : h.slice(0, j) + top + h.slice(j); }
+  } catch (e) { console.error(e); }
+  return h;
+};
+/* the first rows on screen: load their last 3 hours one by one, so the list shows the same price as the item page */
+const WARM = { busy: false };
+async function warm63() {
+  if (WARM.busy || document.hidden || !['now', 'discover'].includes(UI.route)) return;
+  const ids = []; document.querySelectorAll('#view a.srow[href^="#/item/"]').forEach((a, n) => { if (n >= 8) return; const k = a.getAttribute('href').slice(7), c = k[0] === 'i' ? null : _byKey63(k); (c ? c.outs.concat(c.ins.filter((x) => !x.rune)).map((x) => x.id) : [+k.slice(1)]).forEach((i) => { if (!ids.includes(i)) ids.push(i); }); });
+  const todo = ids.filter((i) => { const c = HCACHE[i + '|5m']; return !c || (c.at && !c.loading && Date.now() - c.at > 6e5); }).slice(0, 20); if (!todo.length) return;
+  WARM.busy = true;
+  try { for (const i of todo) { _hist563(i); await new Promise((z) => setTimeout(z, 300)); } await new Promise((z) => setTimeout(z, 900)); } finally { WARM.busy = false; }
+  if (['now', 'discover'].includes(UI.route) && !typing() && !document.querySelector('.hm-pop, .acct-pop')) render();
+}
+const _tidy63 = tidyScreen;
+tidyScreen = function () { _tidy63(); warm63().catch(() => {}); };

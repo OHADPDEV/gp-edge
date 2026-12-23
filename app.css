@@ -696,3 +696,18 @@ body.night-mode.has-hotbar { padding-top: 0; }
 .way.ok .wyv { background: #9BE8B4; color: #0f2a17; }
 .way.risk .wyv { background: #E8A33A; color: #2a1708; }
 .way.bad .wyv { background: #E0444A; color: #fff; }
+/* v63: stay-ahead prices first */
+.satop { border-color: var(--gold); gap: 8px; }
+.sa-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.sa-big { font-size: 1.45rem; font-weight: 750; font-variant-numeric: tabular-nums; line-height: 1.2; }
+.sa-pr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; border-top: 1px solid var(--line); padding-top: 8px; }
+.sa-v { font-size: 1.7rem; font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.sa-pc { font-weight: 600; font-size: .9rem; }
+.sa-parts { border-top: 1px solid var(--line); padding-top: 6px; }
+.sa-f { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; border-top: 1px solid var(--line); padding-top: 8px; font-size: .88rem; }
+.sa-w { margin: 0; color: var(--orange); }
+.sa-line { display: block; color: var(--tx); }
+.sa-p { font-variant-numeric: tabular-nums; }
+.sa-odd { color: var(--orange); }
+.satop .line b.num, .satop .line .num { white-space: nowrap; }
+.sa-set { color: var(--tx); text-decoration: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
