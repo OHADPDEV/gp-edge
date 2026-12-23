@@ -46,6 +46,13 @@ const pillCls = (v) => (v >= 0 ? 'up' : 'down');
 
 // ---------- Home ----------
 const _vNowFull = vNow;
+/* v64: the picks for you, in order: the safe ones that fit your record first, then the rest. Home and Mini use the same list */
+function homePool(N) {
+  const safe = bestMoves().map((x) => Object.assign(x, { fit: fitsRecord(x.c) })).sort((a, b) => b.fit.score - a.fit.score || b.score - a.score);
+  if (N <= safe.length) return { safe, pool: safe };
+  const seen = new Set(safe.map((x) => x.c.key));
+  return { safe, pool: safe.concat(picks('combine').concat(picks('flips')).filter((x) => !seen.has(x.c.key)).sort((a, b) => b.score - a.score).map((x) => Object.assign(x, { fit: fitsRecord(x.c), extra: true }))) };
+}
 function vNowSimple() {
   const s = stats(UI.period > 3 ? 0 : UI.period), m = money(), st = Sync.cached();
   let h = '<div class="top"><div class="brand"><img class="logo" src="icons/logo-coin.png" alt=""><div><h1>Coffer</h1>' + liveLine() + '</div></div><div class="tr">' + wrench() + '</div></div>';
@@ -65,10 +72,7 @@ function vNowSimple() {
   }).join('') + smallLine(small) + '</section>';
   // picks that match what makes you money
   // v32: "More options" keeps loading picks as you scroll: the safe ones first, then everything else profitable (marked Riskier)
-  const N = UI.homeN || 6, safe = bestMoves().map((x) => Object.assign(x, { fit: fitsRecord(x.c) })).sort((a, b) => b.fit.score - a.fit.score || b.score - a.score);
-  let pool = safe;
-  if (N > safe.length) { const seen = new Set(safe.map((x) => x.c.key)); pool = safe.concat(picks('combine').concat(picks('flips')).filter((x) => !seen.has(x.c.key)).sort((a, b) => b.score - a.score).map((x) => Object.assign(x, { fit: fitsRecord(x.c), extra: true }))); }
-  const best = pool.slice(0, N);
+  const N = UI.homeN || 6, { safe, pool } = homePool(N), best = pool.slice(0, N);
   h += '<section>' + sHead('Picks for you', '<a class="s gold" href="#/discover">See all</a>') +
     (best.length ? best.map((x, i) => sRow({ href: '#/item/' + x.c.key, id: i < 12 ? x.c.outs[0].id : 0, t: shortName(x.c), badge: x.extra && isRisky(x) ? 'Riskier' : x.fit.bad.length ? '' : 'Fits you', s: saRow(x.c, ''), v: FS(x.p.total), cls: 'up' })).join('')
       : '<p class="s mut">Nothing safe fits right now. Check again in a few minutes.</p>') +
@@ -2373,13 +2377,163 @@ vItem = function (key) {
 };
 /* the first rows on screen: load their last 3 hours one by one, so the list shows the same price as the item page */
 const WARM = { busy: false };
-async function warm63() {
-  if (WARM.busy || document.hidden || !['now', 'discover'].includes(UI.route)) return;
-  const ids = []; document.querySelectorAll('#view a.srow[href^="#/item/"]').forEach((a, n) => { if (n >= 8) return; const k = a.getAttribute('href').slice(7), c = k[0] === 'i' ? null : _byKey63(k); (c ? c.outs.concat(c.ins.filter((x) => !x.rune)).map((x) => x.id) : [+k.slice(1)]).forEach((i) => { if (!ids.includes(i)) ids.push(i); }); });
+const nap63 = (ms) => new Promise((z) => (typeof MINI !== 'undefined' && MINI.w ? MINI.w : window).setTimeout(z, ms));
+async function warm63(list) {
+  if (WARM.busy || (!list && (document.hidden || !['now', 'discover'].includes(UI.route)))) return;
+  const ids = list || []; if (!list) document.querySelectorAll('#view a.srow[href^="#/item/"]').forEach((a, n) => { if (n >= 8) return; const k = a.getAttribute('href').slice(7), c = k[0] === 'i' ? null : _byKey63(k); (c ? c.outs.concat(c.ins.filter((x) => !x.rune)).map((x) => x.id) : [+k.slice(1)]).forEach((i) => { if (!ids.includes(i)) ids.push(i); }); });
   const todo = ids.filter((i) => { const c = HCACHE[i + '|5m']; return !c || (c.at && !c.loading && Date.now() - c.at > 6e5); }).slice(0, 20); if (!todo.length) return;
   WARM.busy = true;
-  try { for (const i of todo) { _hist563(i); await new Promise((z) => setTimeout(z, 300)); } await new Promise((z) => setTimeout(z, 900)); } finally { WARM.busy = false; }
+  try { for (const i of todo) { _hist563(i); await nap63(300); } await nap63(900); } finally { WARM.busy = false; }
+  if (typeof drawMini === 'function') drawMini();
   if (['now', 'discover'].includes(UI.route) && !typing() && !document.querySelector('.hm-pop, .acct-pop')) render();
 }
 const _tidy63 = tidyScreen;
 tidyScreen = function () { _tidy63(); warm63().catch(() => {}); };
+
+// ======================= v64: list or table view, and Mini: a small window that stays on top of the game (desktop) =======================
+const isDesk = () => innerWidth >= 700 && matchMedia('(hover: hover) and (pointer: fine)').matches;
+const TROUTES = ['now', 'discover', 'trades'];
+const tview = () => S.lview === 'table' && TROUTES.includes(UI.route);
+/* one table line. Same columns everywhere: item, buy, sell, profit each, time or amount, total */
+const _sRow63 = sRow;
+sRow = function (o) {
+  const h = _sRow63(o); if (!tview() || !o.href) return h;
+  try {
+    const m = /^#\/item\/([a-z])(\d+)$/.exec(o.href); if (!m) return h;
+    const P = innerWidth >= 900 ? (n) => full(Math.round(n)) : F, id = +m[2], pz = m[1] === 'i' ? posFor([id]) : null;
+    let kind, buy, sell, each, mid, sub = '', tag = '', total = o.v, cls = o.cls || '';
+    if (pz) {
+      const off = pz.offers.find((x) => x.s === 'b'); kind = 'pos';
+      buy = pz.held ? pz.cost / pz.held : off ? off.p : 0; sell = saSell(id); each = sell - Engine.tax(sell, id) - buy;
+      mid = full(Math.round((pz.held || (off ? off.q : 0)) * 100) / 100);
+      if (!pz.held) { total = off && sell ? FS(each * off.q) : '–'; cls = off && sell ? pillCls(each) : ''; sub = 'buy offer waiting'; }
+    } else {
+      const c = Engine.byKey(m[1] === 'i' ? 'f' + id : m[1] + id); if (!c) return h;
+      const mine = /Your combos/.test(TCTX) ? combosNow().find((x) => x.c.key === c.key) : null;
+      kind = mine ? 'combo' : 'pick'; buy = c.cost; sell = c.sell; each = c.profit; mid = mine ? (mine.missing.length ? mine.missing.length + ' to buy' : 'Ready') : '~' + T(c.t1);
+      if (mine) sub = o.s; else { tag = kindTag(c); if (c.odd) sub = '<span class="sa-odd">last sale unusually high</span>'; }
+    }
+    const nm = (/<div class="sr-t">([\s\S]*?)<\/div>/.exec(h) || [])[1] || esc(o.t), lim = (h.match(/<div class="sr-lim">[\s\S]*?<\/div>/g) || []).join('');
+    return '<a class="srow trow" data-tk="' + kind + '" href="' + o.href + '"><div class="sr-l"><div class="sr-t">' + tag + nm + '</div>' + lim + (sub ? '<div class="sr-s">' + sub + '</div>' : '') + '</div>' +
+      '<span class="tc">' + (buy ? P(buy) : '–') + '</span><span class="tc">' + (sell ? P(sell) : '–') + '</span><span class="tc tc-x ' + (each >= 0 ? 'g' : 'r') + '">' + FS(each) + '</span><span class="tc tc-x mut">' + mid + '</span><span class="pill ' + cls + '">' + total + '</span></a>';
+  } catch (e) { console.error(e); return h; }
+};
+let TCTX = '';
+const _comboRows63 = comboRows;
+comboRows = function () { TCTX = 'Your combos'; try { return _comboRows63(); } finally { TCTX = ''; } };
+const kindTag = (c) => '<span class="kt ' + (c.kind === 'flip' ? 'kt-f">Flip' : 'kt-c">Combine') + '</span> ';
+const THEAD = { pick: ['Item', 'Buy', 'Sell', 'Each', 'Time', 'Total'], pos: ['Item', 'Paid', 'Sell at', 'Each', 'Amount', 'Profit'], combo: ['Item', 'Parts', 'Sell at', 'Each', 'Parts left', 'Your profit'] };
+ACT.lview = (el) => { S.lview = el.dataset.v; S.listView = el.dataset.v === 'table' ? 'rows' : 'cards'; save(); render(); };
+const viewSwitch = (act, cur) => '<div class="seg in vseg" role="group" aria-label="Show as">' + [['list', 'List'], ['table', 'Table']].map(([v, l]) => '<button class="' + (cur === v ? 'on' : '') + '" aria-pressed="' + (cur === v) + '" data-act="' + act + '" data-v="' + v + '">' + l + '</button>').join('') + '</div>';
+const _tidy64 = tidyScreen;
+tidyScreen = function () {
+  _tidy64();
+  const v = document.querySelector('#view'); if (!v) return;
+  const tr = v.querySelector('.top .tr');
+  if (tr && isDesk() && !tr.querySelector('.mini-btn')) { const b = document.createElement('button'); b.className = 'vm-btn mini-btn'; b.dataset.act = 'mini'; b.textContent = MINI.w ? 'Close mini' : 'Mini'; b.title = 'A small window that stays on top of the game'; tr.prepend(b); }
+  const first = TROUTES.includes(UI.route) ? v.querySelector('a.srow') : null, tv = tview();
+  document.body.classList.toggle('tview', !!first && tv); document.body.classList.remove('tcol');
+  if (!first) return;
+  let at = first; while (at.parentElement && at.parentElement !== v) at = at.parentElement;
+  const sw = document.createElement('div'); sw.className = 'vsw'; sw.innerHTML = '<span class="xs mut">Show as</span>' + viewSwitch('lview', S.lview === 'table' ? 'table' : 'list'); at.before(sw);
+  if (!tv) return;
+  const done = new Set();
+  v.querySelectorAll('a.trow').forEach((a) => { const p = a.parentElement; if (done.has(p) || p.tagName === 'DETAILS') return; done.add(p); const d = document.createElement('div'); d.className = 'trow thead xs mut'; d.innerHTML = THEAD[a.dataset.tk].map((t, i) => '<span class="' + (i === 0 ? '' : i === 3 || i === 4 ? 'tc tc-x' : 'tc') + '">' + t + '</span>').join(''); a.before(d); });
+  /* wide screens: your trades on the left, the picks on the right */
+  if (UI.route === 'now' && innerWidth >= 1200) {
+    const secs = [...v.children].filter((s) => s.tagName === 'SECTION' && s.querySelector(':scope > a.trow')), mine = secs.filter((s) => /^Your (combos|positions)/.test((s.querySelector('h2') || {}).textContent || '')), rest = secs.filter((s) => !mine.includes(s));
+    if (mine.length && rest.length) { const w = document.createElement('div'); w.className = 'tcols'; w.innerHTML = '<div class="tl"></div><div class="tr2"></div>'; secs[0].before(w); mine.forEach((s) => w.firstChild.append(s)); rest.forEach((s) => w.lastChild.append(s)); document.body.classList.add('tcol'); }
+  }
+};
+
+// ---------- Mini ----------
+const MINI = { w: null, prev: {}, at: 0, pip: false };
+/* everything you are in right now: your offers, what you hold but have not listed, and the combos you are building */
+function miniTrades() {
+  const st = Sync.cached(); if (!st) return [];
+  const hold = holdMap(), out = [], listed = {}, net = (p, id) => p - Engine.tax(p, id), nq = (q) => full(Math.round(q * 100) / 100);
+  for (const o of st.open || []) {
+    if (!(o.it > 0) || isHiddenPos(o.it)) continue;
+    const id = o.it, b = o.s === 'b', k = offerCheck(o) || { cls: '', stall: 0 }, best = b ? saBuy(id) : saSell(id), left = Math.max(0, o.q - (o.g || 0)), h = hold[id], part = b ? comboOf(id) : null, sell = b ? saSell(id) : o.p, buy = b ? o.p : h ? h.paid : 0;
+    if (!b) listed[id] = (listed[id] || 0) + left;
+    const front = b ? o.p >= best : o.p <= best, loss = b ? (part ? false : net(saSell(id), id) < best) : h && net(best, id) < h.paid;
+    let note = front ? 'In front' : k.cls === 'out' ? 'Others go first: ' + (b ? 'raise' : 'lower') + ' to ' + full(best) : 'Stay ahead price: ' + full(best);
+    if (!front && loss) note += ' (no profit there)';
+    if (k.stall) note += ' · no fill ' + T(k.stall);
+    out.push({ key: 'i' + id, id: 'o' + o.i, n: Engine.name(id), tag: b ? 'Buying' : 'Selling', tc: b ? 'b' : 's', buy, sell: part ? 0 : sell, pr: part || !buy || !sell ? null : (net(sell, id) - buy) * o.q, q: nq(o.g || 0) + '/' + nq(o.q), note: (part ? 'Part of ' + esc(part.c.name.replace(/ \(from .*\)$/, '')) + ' · ' : '') + note, nc: front ? 'g' : k.cls === 'out' ? 'r' : 'mid' });
+  }
+  const combos = combosNow(), inCombo = new Set(); combos.forEach((x) => x.real.forEach((y) => inCombo.add(y.id)));
+  combos.forEach((x) => { const t = myTrade(x.c), c = AH(x.c), rd = !x.missing.length; out.push({ key: c.key, id: c.key, n: c.name.replace(/ \(from .*\)$/, ''), tag: 'Combine', tc: 'c', buy: t && t.total != null ? c.sell - c.tax - t.total : c.cost, sell: c.sell, pr: t ? t.total : null, q: '', note: rd ? 'Ready: make it and sell' : 'Still to buy: ' + x.missing.map((y) => esc(y.label.replace(/ \(.*\)$/, '')) + ' at ' + full(saBuy(y.id))).join(', '), nc: rd ? 'gold' : 'mut' }); });
+  for (const x of st.hold || []) {
+    const id = x.k, q = x.q - (listed[id] || 0); if (!(id > 0) || q <= 0 || inCombo.has(id) || isHiddenPos(id) || q * x.c < SMALL_POS) continue;
+    const s = saSell(id); out.push({ key: 'i' + id, id: 'h' + id, n: Engine.name(id), tag: 'Holding', tc: 'h', buy: x.c, sell: s, pr: s ? (net(s, id) - x.c) * q : null, q: nq(q), note: 'Not for sale yet', nc: 'mut' });
+  }
+  return out;
+}
+function miniPicks(n) {
+  return homePool(n).pool.slice(0, n).map((x) => { const c = AH(x.c), l = limFor(c, 0); return { key: c.key, id: 'p' + c.key, n: shortName(c), tag: c.kind === 'flip' ? 'Flip' : 'Combine', tc: c.kind === 'flip' ? 'f' : 'c', buy: c.cost, sell: c.sell, pr: c.profit, t1: c.t1, note: (x.extra && isRisky(x) ? '<span class="r">Riskier</span> · ' : '') + speedTag(c.t1) + (l && l.q ? ' · ' + limTag(l, '', true) : '') + (c.odd ? ' · <span class="sa-odd">last sale unusually high</span>' : ''), nc: 'mut' }; });
+}
+/* a number that lights up for a moment when it moves */
+function mv(id, val, txt, cls) { const k = id, p = MINI.prev[k]; MINI.next[k] = val; return '<b class="mn ' + (cls || '') + (p != null && val != null && p !== val ? (val > p ? ' mup' : ' mdn') : '') + '">' + txt + '</b>'; }
+function miniRow(x, table) {
+  const a = '<a class="mr' + (table ? ' mt' : '') + '" data-mgo="' + x.key + '" href="#" title="Open in Coffer">', tag = '<span class="kt kt-' + x.tc + '">' + x.tag + '</span>', num = (v) => (v ? full(Math.round(v)) : '–');
+  const buy = mv(x.id + 'b', x.buy, num(x.buy)), sell = mv(x.id + 's', x.sell, num(x.sell)), pr = mv(x.id + 'p', x.pr, x.pr == null ? '–' : FS(x.pr), x.pr == null ? 'mut' : x.pr >= 0 ? 'g' : 'r'), q = x.q ? ' <span class="mut">' + x.q + '</span>' : '';
+  if (table) return a + '<span class="mt-n"><span class="mnm">' + esc(x.n) + q + '</span><small class="' + x.nc + '">' + tag + ' ' + x.note + '</small></span>' + buy + sell + pr + '</a>';
+  return a + '<span class="ml1"><span class="mnm">' + tag + ' ' + esc(x.n) + q + '</span>' + pr + '</span><span class="ml2">' + (x.id[0] === 'r' ? 'Cost ' : 'Buy ') + buy + (x.sell ? ' &#8594; sell ' + sell : '') + (x.id[0] === 'p' ? ' <small class="ml3">' + x.note + '</small>' : '') + '</span>' + (x.id[0] === 'p' ? '' : '<small class="' + x.nc + '">' + x.note + '</small>') + '</a>';
+}
+function miniHtml() {
+  const tb = S.mview === 'table', m = money(), s = stats(0), st = Sync.cached(), used = acOpen(acTrader()).length, slots = S.members ? 8 : 3, age = (Date.now() - Engine.st.at.latest) / 1000, hot = hotLive();
+  MINI.next = {};
+  const T1 = miniTrades(), P1 = miniPicks(S.mN || 8), hd = (c) => (tb ? '<div class="mr mt mh"><span>Item</span><span>' + c[0] + '</span><span>' + c[1] + '</span><span>' + c[2] + '</span></div>' : '');
+  const h = '<header class="m-top"><div class="m-st"><span><small>Today</small><b class="' + (s && s.p < 0 ? 'r' : 'g') + '">' + (s ? FS(s.p) : '–') + '</b></span><span><small>Free GP</small><b>' + (m.stack ? F(m.free) : '–') + '</b></span><span><small>Free slots</small><b class="' + (used < slots ? 'gold' : '') + '">' + Math.max(0, slots - used) + ' of ' + slots + '</b></span></div>' + viewSwitch('mview', tb ? 'table' : 'list') + '</header>' +
+    (hot ? '<a class="m-hot" data-mgo="' + hot.key + '" href="#"><b>DO NOT MISS</b> ' + (hot.how === 'Make' ? 'Make ' : 'Flip ') + esc(hot.n) + ' <b>' + FS(hot.pr) + '</b> <span id="m-hot">' + miniLeft(hot) + '</span></a>' : '') +
+    (st && st.at && Date.now() / 1000 - st.at > 900 ? '<div class="m-warn">Your trades last updated ' + ago(Date.now() / 1000 - st.at) + '</div>' : '') +
+    '<div class="m-body' + (tb ? ' m-tb' : '') + '"><section><h2>Your trades <span class="mut">' + T1.length + '</span></h2>' + (T1.length ? hd(['Buy', 'Sell', 'Profit']) + T1.map((x) => miniRow(x, tb)).join('') : '<p class="mut">' + (st ? 'Nothing bought or waiting.' : 'Waiting for your PC tracker.') + '</p>') + '</section>' +
+    '<section><h2>Worth trading now</h2>' + (P1.length ? hd(['Buy', 'Sell', 'Each']) + P1.map((x) => miniRow(x, tb)).join('') : '<p class="mut">Nothing safe right now.</p>') + '</section></div>' +
+    '<footer class="m-ft"><span><i class="dot ' + (age > 600 ? 'bad' : age > 180 ? 'old' : '') + '"></i> Prices <span id="m-age">' + ago(age) + '</span></span><span>Profit after tax, stay ahead prices</span></footer>';
+  MINI.prev = MINI.next; return { h, ids: T1.concat(P1) };
+}
+const miniLeft = (x) => { const s = Math.max(0, Math.round(x.exp - Date.now() / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+function drawMini() {
+  const w = MINI.w; if (!w || w.closed) return;
+  try {
+    const d = w.document, el = d.getElementById('mini'); if (!el) return; const y = d.scrollingElement ? d.scrollingElement.scrollTop : 0, r = miniHtml();
+    d.documentElement.className = document.documentElement.className; el.innerHTML = r.h; if (d.scrollingElement) d.scrollingElement.scrollTop = y; MINI.at = Date.now();
+    const ids = []; r.ids.forEach((x) => { const c = x.key[0] === 'i' ? null : _byKey63(x.key); (c ? c.outs.concat(c.ins.filter((z) => !z.rune)).map((z) => z.id) : [+x.key.slice(1)]).forEach((i) => { if (i > 0 && !ids.includes(i)) ids.push(i); }); });
+    warm63(ids).catch(() => {});   /* the same 3 hours of prices the item page uses */
+  } catch (e) { console.error(e); }
+}
+function miniSetup(w) {
+  const d = w.document; d.title = 'Coffer Mini'; d.documentElement.lang = 'en';
+  const add = (t, o) => d.head.appendChild(Object.assign(d.createElement(t), o));
+  add('meta', { name: 'viewport', content: 'width=device-width, initial-scale=1' });
+  document.querySelectorAll('link[rel="stylesheet"]').forEach((l) => add('link', { rel: 'stylesheet', href: l.href }));
+  d.body.className = 'mini'; d.body.innerHTML = '<div id="mini"></div>'; MINI.w = w; MINI.prev = {};
+  d.addEventListener('click', (e) => {
+    const v = e.target.closest('[data-act="mview"]'), g = e.target.closest('[data-mgo]');
+    if (v) { S.mview = v.dataset.v; save(); drawMini(); const tb = S.mview === 'table'; try { if (tb ? w.innerWidth < 780 : w.innerWidth > 520) w.resizeTo(tb ? 860 : 400, w.outerHeight); } catch (x) { /* the browser kept the size */ } }
+    else if (g) { e.preventDefault(); location.hash = '#/item/' + g.dataset.mgo; try { window.focus(); } catch (x) { /* it opens behind */ } }
+  });
+  w.addEventListener('pagehide', () => { if (MINI.w === w) { MINI.w = null; render(); } });
+  /* a minimised main window sleeps, so Mini keeps the clock: prices every minute, trades every 20 seconds */
+  w.setInterval(() => { if (document.hidden) refreshPrices(false); }, 60000);
+  w.setInterval(() => { if (document.hidden) refreshSync(false); }, 20000);
+  w.setInterval(() => {
+    const a = d.getElementById('m-age'), t = d.getElementById('m-hot'), h = hotLive(); if (a) a.textContent = ago((Date.now() - Engine.st.at.latest) / 1000);
+    if (!!t !== !!h) drawMini(); else if (t) t.textContent = miniLeft(h);
+  }, 1000);
+  drawMini(); render();
+}
+ACT.mini = async () => {
+  if (MINI.w && !MINI.w.closed) { MINI.w.close(); return; }
+  const tb = S.mview === 'table', size = { width: tb ? 860 : 400, height: 620 };
+  let w = null; MINI.pip = false;
+  if ('documentPictureInPicture' in window) { try { w = await documentPictureInPicture.requestWindow(size); MINI.pip = true; } catch (e) { w = null; } }
+  if (!w) w = window.open('', 'coffer-mini', 'popup,width=' + size.width + ',height=' + size.height);
+  if (!w) return toast('Your browser blocked the Mini window. Allow pop-ups for Coffer and try again.');
+  miniSetup(w); toast(MINI.pip ? 'Mini stays on top. Minimise this window, but keep it open.' : 'Mini is open. Keep this window open too. Use Chrome or Edge to keep Mini on top of the game.');
+};
+const _refP64 = refreshPrices; refreshPrices = async function (f) { await _refP64(f); drawMini(); };
+const _refS64 = refreshSync; refreshSync = async function (f) { const a = (Sync.cached() || {}).at; await _refS64(f); if (MINI.w && (f || (Sync.cached() || {}).at !== a || Date.now() - MINI.at > 15000)) drawMini(); };
+/* a new version never closes Mini by itself: the "New version ready" bar waits until you tap it */
+const _chk64 = checkUpdate; checkUpdate = function (onOpen) { return _chk64(MINI.w ? false : onOpen); };

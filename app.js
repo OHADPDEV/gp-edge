@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v63';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v64';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
@@ -1317,7 +1317,7 @@ function vList(cat) {
     '<p class="s mut" style="margin:0;line-height:1.4">' + L.d + '</p>' +
     searchBar();
   h += '<div class="row" style="flex-wrap:wrap;gap:8px"><div class="chips" role="radiogroup" aria-label="Sort">' + [[1, 'Most profit'], [0, 'Best for me'], [2, 'Fastest'], [3, 'Surprise me']].map(([v, l]) => '<button class="chip ' + (S.sort === v ? 'on' : '') + '" data-act="sort" data-v="' + v + '">' + l + '</button>').join('') + (S.sort === 3 ? '<button class="chip" data-act="shuffle">Shuffle again</button>' : '') + '</div>' +
-    '<div class="seg in" role="radiogroup" aria-label="Show as">' + [['cards', 'Cards'], ['rows', 'List']].map(([v, l]) => '<button class="' + ((S.listView || 'cards') === v ? 'on' : '') + '" data-act="setv" data-k="listView" data-v="' + v + '" style="padding:0 12px;min-height:34px">' + l + '</button>').join('') + '</div></div>';
+    '<div class="seg in" role="radiogroup" aria-label="Show as">' + [['cards', 'Cards'], ['rows', 'Table']].map(([v, l]) => '<button class="' + ((S.listView || 'cards') === v ? 'on' : '') + '" data-act="setv" data-k="listView" data-v="' + v + '" style="padding:0 12px;min-height:34px">' + l + '</button>').join('') + '</div></div>';
   h += filterBar() + filterPanel();
   const rows = withRanks(cat, picks(cat)), N = S.showN || 25, nr = rows.filter(isRisky).length, shown = rows.slice(0, N);
   h += '<p class="s mut" style="margin:0;line-height:1.4"><span class="num" style="color:var(--tx)">' + rows.length + '</span> ' + (S.filt ? 'fit your filters' : 'profitable right now') +
