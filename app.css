@@ -629,3 +629,9 @@ body.has-hotbar { padding-top: calc(46px + env(safe-area-inset-top, 0px)); }
 .bc-tm { font: 600 .78rem ui-monospace, Menlo, monospace; color: var(--mut); white-space: nowrap; }
 .bc-n { flex: 1; min-width: 0; font-weight: 600; font-size: .9rem; }
 .bc-n small { display: block; font-weight: 400; font-size: .74rem; color: var(--mut); }
+/* v58 wait or sell */
+.swait .ws-n { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 8px; }
+.ws-v { font: 700 .74rem Inter, system-ui, sans-serif; border-radius: 99px; padding: 3px 9px; white-space: nowrap; }
+.ws-wait { background: rgba(80, 200, 120, .16); color: #6fdc8c; }
+.ws-little { background: rgba(226, 176, 74, .18); color: var(--gold); }
+.ws-sell { background: rgba(255, 120, 100, .16); color: #ff8a7a; }

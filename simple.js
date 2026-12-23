@@ -1941,3 +1941,38 @@ vNow = function () {
   let i = h.indexOf('<!--glance-->'); if (i < 0) i = h.lastIndexOf('<button class="btn ghost small sadv"');
   return i > 0 ? h.slice(0, i) + c + h.slice(i) : h + c;
 };
+
+// ======================= v58: "Wait or sell?" on the item page when what you hold is under water =======================
+const WS58 = {};
+function wsVerdict(id, cost) {
+  const c = WS58[id];
+  if (!c || (c.at && Date.now() - c.at > 18e5 && !c.loading)) { WS58[id] = { loading: true }; Engine.series(id, '1h').then((d) => { WS58[id] = { d, at: Date.now() }; if (UI.route === 'item') render(); }).catch(() => { WS58[id] = { err: 1, at: Date.now() }; }); return null; }
+  if (c.loading || c.err) return null;
+  const now = Date.now() / 1000, pts = c.d.filter((x) => x.avgHighPrice && x.timestamp >= now - 7 * 86400).map((x) => ({ t: x.timestamp, h: x.avgHighPrice }));
+  if (pts.length < 12) return { k: 'few', txt: 'Too few trades this week to judge waiting against selling.' };
+  const be = +id === 13190 ? Math.ceil(cost / 0.9) : cost * 0.02 / 0.98 >= 5e6 ? cost + 5e6 : Math.ceil(cost / 0.98);
+  const share = pts.filter((x) => x.h >= be).length / pts.length, avg = (a) => a.reduce((s, v) => s + v, 0) / a.length;
+  const r24 = pts.filter((x) => x.t >= now - 86400).map((x) => x.h), r72 = pts.filter((x) => x.t < now - 86400 && x.t >= now - 3 * 86400).map((x) => x.h);
+  const trend = r24.length && r72.length ? (avg(r24) / avg(r72) - 1) * 100 : 0, hs = pts.map((x) => x.h).sort((a, b) => a - b), mid = hs[Math.floor(hs.length / 2)];
+  const pc = Math.round(share * 100), tr = (trend >= 0 ? '+' : '') + trend.toFixed(1) + '%';
+  if (share >= 0.35) return { k: 'wait', t: 'Wait', be, target: Math.max(be, mid), txt: 'This week it sold at your break-even or better in ' + pc + '% of hours (trend ' + tr + ' over a day). Put it up at about ' + F(Math.max(be, mid)) + ' and be patient.' };
+  if (share >= 0.10 && trend >= -2) return { k: 'little', t: 'Wait a little', be, target: be, txt: 'It reached your break-even in ' + pc + '% of hours this week, trend ' + tr + '. Put it up at ' + F(be) + '. If it has not sold in about 6 hours, sell at once.' };
+  return { k: 'sell', t: 'Sell and move on', be, txt: 'It reached your break-even in only ' + pc + '% of hours this week, trend ' + tr + '. Taking the loss frees the slot and the money for a better trade.' };
+}
+function waitSellCard(id) {
+  const pz = posFor([id]); if (!pz || !pz.held || comboOf(id)) return '';   /* parts of a set you are building: the Stuck screen covers those */
+  const cost = pz.cost / pz.held, p = Engine.price(id); if (!p) return '';
+  const patient = p.sell - Engine.tax(p.sell, id) - cost, now = p.low - Engine.tax(p.low, id) - cost;
+  if (patient >= 0) return '';   /* not under water: nothing to decide */
+  const v = wsVerdict(id, cost);
+  const head = '<section class="card swait"><div class="row"><h2>Wait or sell?</h2>' + (v && v.t ? '<span class="ws-v ws-' + v.k + '">' + v.t + '</span>' : '') + '</div>';
+  const nums = '<div class="grid3 ws-n"><div><div class="xs mut">You paid</div><b>' + F(cost) + '</b></div><div><div class="xs mut">Break-even sale</div><b>' + (v && v.be ? F(v.be) : '…') + '</b></div><div><div class="xs mut">Sell at once now</div><b class="r">' + FS(now * pz.held) + '</b></div></div>';
+  return head + nums + '<p class="s" style="margin:8px 0 0">' + (v ? esc(v.txt) : 'Checking this week\'s prices…') + '</p><p class="xs mut" style="margin:6px 0 0">Based on the last 7 days of real trades. Your PC sends the same advice when one of your sales gets undercut.</p></section>';
+}
+const _vItem58 = vItem;
+vItem = function (key) {
+  const h = _vItem58(key); if (!key || key[0] !== 'i') return h;
+  let c = ''; try { c = waitSellCard(+key.slice(1)); } catch (e) { console.error(e); return h; } if (!c) return h;
+  const i = h.indexOf('<section class="card shide"'); if (i > 0) return h.slice(0, i) + c + h.slice(i);
+  const j = h.lastIndexOf('<button class="btn ghost small sup'); return j > 0 ? h.slice(0, j) + c + h.slice(j) : h + c;
+};
