@@ -2451,19 +2451,21 @@ const MINI = { w: null, prev: {}, at: 0, pip: false };
 /* everything you are in right now: your offers, what you hold but have not listed, and the combos you are building */
 function miniTrades() {
   const st = Sync.cached(); if (!st) return [];
+  const combos = combosNow(), made = {};   /* a set you made: what its parts cost you, and how many you have parts for */
+  combos.forEach((x) => { const t = myTrade(x.c), c = AH(x.c); if (x.missing.length || !t || t.total == null || c.outs.length !== 1) return; const hm = holdMap(); made[c.outs[0].id] = { cost: c.sell - c.tax - t.total, n: Math.min(...c.ins.filter((z) => !z.rune).map((z) => Math.floor(haveQty(z, hm) / z.qty + 1e-6))) }; });
   const hold = holdMap(), out = [], listed = {}, net = (p, id) => p - Engine.tax(p, id), nq = (q) => full(Math.round(q * 100) / 100);
   for (const o of st.open || []) {
     if (!(o.it > 0) || isHiddenPos(o.it)) continue;
-    const id = o.it, b = o.s === 'b', k = offerCheck(o) || { cls: '', stall: 0 }, best = b ? saBuy(id) : saSell(id), left = Math.max(0, o.q - (o.g || 0)), h = hold[id], part = b ? comboOf(id) : null, sell = b ? saSell(id) : o.p, buy = b ? o.p : h ? h.paid : 0;
+    const id = o.it, b = o.s === 'b', k = offerCheck(o) || { cls: '', stall: 0 }, best = b ? saBuy(id) : saSell(id), left = Math.max(0, o.q - (o.g || 0)), h = hold[id], part = b ? comboOf(id) : null, sell = b ? saSell(id) : o.p, buy = b ? o.p : h ? h.paid : made[id] ? made[id].cost : 0;
     if (!b) listed[id] = (listed[id] || 0) + left;
-    const front = b ? o.p >= best : o.p <= best, loss = b ? (part ? false : net(saSell(id), id) < best) : h && net(best, id) < h.paid;
+    const front = b ? o.p >= best : o.p <= best, loss = b ? (part ? false : net(saSell(id), id) < best) : buy > 0 && net(best, id) < buy;
     let note = front ? 'In front' : k.cls === 'out' ? 'Others go first: ' + (b ? 'raise' : 'lower') + ' to ' + full(best) : 'Stay ahead price: ' + full(best);
     if (!front && loss) note += ' (no profit there)';
     if (k.stall) note += ' · no fill ' + T(k.stall);
     out.push({ key: 'i' + id, id: 'o' + o.i, n: Engine.name(id), tag: b ? 'Buying' : 'Selling', tc: b ? 'b' : 's', buy, sell: part ? 0 : sell, pr: part || !buy || !sell ? null : (net(sell, id) - buy) * o.q, q: nq(o.g || 0) + '/' + nq(o.q), note: (part ? 'Part of ' + esc(part.c.name.replace(/ \(from .*\)$/, '')) + ' · ' : '') + note, nc: front ? 'g' : k.cls === 'out' ? 'r' : 'mid' });
   }
-  const combos = combosNow(), inCombo = new Set(); combos.forEach((x) => x.real.forEach((y) => inCombo.add(y.id)));
-  combos.forEach((x) => { const t = myTrade(x.c), c = AH(x.c), rd = !x.missing.length; out.push({ key: c.key, id: c.key, n: c.name.replace(/ \(from .*\)$/, ''), tag: 'Combine', tc: 'c', buy: t && t.total != null ? c.sell - c.tax - t.total : c.cost, sell: c.sell, pr: t ? t.total : null, q: '', note: rd ? 'Ready: make it and sell' : 'Still to buy: ' + x.missing.map((y) => esc(y.label.replace(/ \(.*\)$/, '')) + ' at ' + full(saBuy(y.id))).join(', '), nc: rd ? 'gold' : 'mut' }); });
+  const inCombo = new Set(); combos.forEach((x) => x.real.forEach((y) => inCombo.add(y.id)));
+  combos.forEach((x) => { const t = myTrade(x.c), c = AH(x.c), rd = !x.missing.length, oid = c.outs[0].id, more = rd && made[oid] ? made[oid].n - (listed[oid] || 0) : 0; if (rd && listed[oid] && more < 1) return; out.push({ key: c.key, id: c.key, n: c.name.replace(/ \(from .*\)$/, ''), tag: 'Combine', tc: 'c', buy: t && t.total != null ? c.sell - c.tax - t.total : c.cost, sell: c.sell, pr: t ? t.total : null, q: '', note: rd ? (listed[oid] ? 'Parts ready for ' + more + ' more' : 'Ready: make it and sell') : 'Still to buy: ' + x.missing.map((y) => esc(y.label.replace(/ \(.*\)$/, '')) + ' at ' + full(saBuy(y.id))).join(', '), nc: rd ? 'gold' : 'mut' }); });
   for (const x of st.hold || []) {
     const id = x.k, q = x.q - (listed[id] || 0); if (!(id > 0) || q <= 0 || inCombo.has(id) || isHiddenPos(id) || q * x.c < SMALL_POS) continue;
     const s = saSell(id); out.push({ key: 'i' + id, id: 'h' + id, n: Engine.name(id), tag: 'Holding', tc: 'h', buy: x.c, sell: s, pr: s ? (net(s, id) - x.c) * q : null, q: nq(q), note: 'Not for sale yet', nc: 'mut' });
