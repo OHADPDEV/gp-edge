@@ -2231,3 +2231,37 @@ sRow = function (o) {
 };
 const _vDiscover61 = vDiscover;
 vDiscover = function () { DET61 = !S.simple; try { return _vDiscover61(); } finally { DET61 = false; } };
+
+// ======================= v62: colours. Losing = red; winning and better than the rest of the list = green; winning but average = yellow =======================
+function pv62(t) {
+  t = String(t || '').replace(/\/hr|each|\s/g, '');
+  const m = t.match(/^([+\-\u2212]?)([\d.,]+)([kmb]?)/i); if (!m) return null;
+  let v = parseFloat(m[2].replace(/,/g, '')); if (!isFinite(v)) return null;
+  const u = m[3].toLowerCase(); v *= u === 'k' ? 1e3 : u === 'm' ? 1e6 : u === 'b' ? 1e9 : 1;
+  return m[1] === '-' || m[1] === '\u2212' ? -v : v;
+}
+function colorFix() {
+  const v = document.querySelector('#view'); if (!v) return;
+  v.querySelectorAll('.g').forEach((el) => { if (el.children.length > 1) return; const x = pv62(el.textContent.trim()); if (x != null && x < 0) { el.classList.remove('g'); el.classList.add('r'); } });
+  const groups = new Map();
+  v.querySelectorAll('.pill.up, .pill.down').forEach((el) => { const g = el.closest('.slist, section, .card') || v; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(el); });
+  groups.forEach((els) => {
+    const vals = els.map((el) => pv62(el.textContent.trim())), pos = vals.filter((x) => x != null && x > 0).sort((a, b) => a - b);
+    const mid = pos.length >= 3 ? pos[Math.floor(pos.length / 2)] : 0;   /* the middle of this list: above it is green, the rest yellow */
+    els.forEach((el, i) => { const x = vals[i]; if (x == null) return; el.classList.remove('up', 'down', 'mid'); el.classList.add(x < 0 ? 'down' : x === 0 || (pos.length >= 3 && x < mid) ? 'mid' : 'up'); });
+  });
+  /* the "other accounts are idle" tip goes under the header, not above it */
+  const tip = v.firstElementChild, top = v.querySelector('.top');
+  if (tip && top && tip.classList.contains('stip') && tip !== top && tip.nextElementSibling) top.after(tip);
+}
+const _tidy62 = tidyScreen;
+tidyScreen = function () { _tidy62(); try { colorFix(); } catch (e) { console.error(e); } };
+/* v62: in the full lists, an item too slow to finish in a buy-limit cycle showed 0: show its profit for one instead, and rank it by that */
+const _picks62 = picks;
+picks = function (cat, a, b) {
+  const r = _picks62(cat, a, b); if (!ALLV || a) return r;
+  let fixed = false;
+  r.forEach((x) => { if (x.p && (!x.p.amt || !x.p.total) && x.c.profit) { x.p = Object.assign({}, x.p, { total: x.c.profit, amt: 1, one: true }); fixed = true; } });
+  const ks = curSorts(); if (!fixed || ks.length !== 1 || ks[0] !== 'profit') return r;
+  return r.slice().sort((x, y) => y.p.total - x.p.total);
+};

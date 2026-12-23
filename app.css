@@ -684,3 +684,15 @@ body.night-mode.has-hotbar { padding-top: 0; }
 .dt-n { white-space: normal; overflow: visible; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 @media (max-width: 480px) { .dt-h, .dt-r { grid-template-columns: minmax(0, 1fr) 34px 38px 50px 66px; gap: 4px; font-size: .8rem; } }
 .acct-pop .avgrid, .acct-pop .avcols { flex-wrap: wrap; overflow: visible; }
+/* v62 colours: Fast = dark green, Good = light green, OK/slow = yellow-orange, bad/very slow = red */
+.pill.up { background: #5BD68A; color: #0B1A10; }
+.pill.mid { background: #E8C24A; color: #1F1806; }
+.pill.down { background: #FF6B5E; color: #2A0D08; }
+.spd-fast { background: #239154; color: #fff; }
+.spd-good { background: #9BE8B4; color: #0f2a17; }
+.spd-slow { background: #E8A33A; color: #2a1708; }
+.spd-vslow { background: #E0444A; color: #fff; }
+.tag.ok { background: #9BE8B4; color: #0f2a17; border-color: #9BE8B4; }
+.way.ok .wyv { background: #9BE8B4; color: #0f2a17; }
+.way.risk .wyv { background: #E8A33A; color: #2a1708; }
+.way.bad .wyv { background: #E0444A; color: #fff; }
