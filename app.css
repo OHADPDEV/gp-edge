@@ -748,3 +748,14 @@ body.mini { font-size: 13px; line-height: 1.35; padding: 0; overflow-x: hidden; 
 .m-ft { display: flex; justify-content: space-between; gap: 8px; padding: 6px 10px; font-size: 11px; color: var(--mut); border-top: 1px solid var(--line); }
 @media (prefers-reduced-motion: no-preference) { .mup { animation: mup 2.5s ease-out; } .mdn { animation: mdn 2.5s ease-out; } }
 @keyframes mup { from { background: rgba(91,214,138,.55); } } @keyframes mdn { from { background: rgba(255,107,94,.55); } }
+/* v67: local time and overnight combines */
+button.live { background: none; border: 0; padding: 2px 0; font: inherit; font-size: .75rem; font-variant-numeric: tabular-nums; color: var(--mut); cursor: pointer; text-align: left; }
+button.live.old { color: var(--orange); } button.live.bad { color: var(--red); font-weight: 600; }
+.live .dot { flex: none; } .live .lt { overflow: hidden; text-overflow: ellipsis; }
+.liverow { margin: -4px 0 8px; } .liverow.lr-m { display: none; }
+@media (max-width: 480px) { .top .live { display: none; } .liverow.lr-m { display: block; } }
+.oc-c { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 8px; } .oc-c > span:first-child { min-width: 74px; } .oc-c .chip { padding: 0 10px; min-width: 44px; }
+.oc-plan { margin: 4px 0 8px; padding: 10px 12px; border-radius: 12px; background: var(--s0); border: 1px solid var(--line); }
+.oc-r { align-items: flex-start; } .oc-r > b { text-align: right; white-space: nowrap; }
+.bc-n .oc-w { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; } .oc-e { display: block; font-weight: 400; font-size: .72rem; color: var(--mut); }
+.oc-d { display: inline-flex; gap: 2px; } .oc-d i { width: 6px; height: 10px; border-radius: 2px; background: var(--line); } .oc-d i.w { background: var(--green); } .oc-d i.l { background: var(--red); }

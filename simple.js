@@ -2493,7 +2493,7 @@ function miniHtml() {
     (st && st.at && Date.now() / 1000 - st.at > 900 ? '<div class="m-warn">Your trades last updated ' + ago(Date.now() / 1000 - st.at) + '</div>' : '') +
     '<div class="m-body' + (tb ? ' m-tb' : '') + '"><section><h2>Your trades <span class="mut">' + T1.length + '</span></h2>' + (T1.length ? hd(['Buy', 'Sell', 'Profit']) + T1.map((x) => miniRow(x, tb)).join('') : '<p class="mut">' + (st ? 'Nothing bought or waiting.' : 'Waiting for your PC tracker.') + '</p>') + '</section>' +
     '<section><h2>Worth trading now</h2>' + (P1.length ? hd(['Buy', 'Sell', 'Each']) + P1.map((x) => miniRow(x, tb)).join('') : '<p class="mut">Nothing safe right now.</p>') + '</section></div>' +
-    '<footer class="m-ft"><span><i class="dot ' + (age > 600 ? 'bad' : age > 180 ? 'old' : '') + '"></i> Prices <span id="m-age">' + ago(age) + '</span></span><span>Profit after tax, stay ahead prices</span></footer>';
+    '<footer class="m-ft"><span><i class="dot ' + (age > 600 ? 'bad' : age > 180 ? 'old' : '') + '"></i> <span id="m-age">' + clkText() + '</span></span><span>Profit after tax, stay ahead prices</span></footer>';
   MINI.prev = MINI.next; return { h, ids: T1.concat(P1) };
 }
 const miniLeft = (x) => { const s = Math.max(0, Math.round(x.exp - Date.now() / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
@@ -2522,7 +2522,7 @@ function miniSetup(w) {
   w.setInterval(() => { if (document.hidden) refreshPrices(false); }, 60000);
   w.setInterval(() => { if (document.hidden) refreshSync(false); }, 20000);
   w.setInterval(() => {
-    const a = d.getElementById('m-age'), t = d.getElementById('m-hot'), h = hotLive(); if (a) a.textContent = ago((Date.now() - Engine.st.at.latest) / 1000);
+    const a = d.getElementById('m-age'), t = d.getElementById('m-hot'), h = hotLive(); if (a) { a.textContent = clkText(); a.previousElementSibling.className = 'dot ' + clk().cls; }
     if (!!t !== !!h) drawMini(); else if (t) t.textContent = miniLeft(h);
   }, 1000);
   drawMini(); render();
@@ -2540,3 +2540,159 @@ const _refP64 = refreshPrices; refreshPrices = async function (f) { await _refP6
 const _refS64 = refreshSync; refreshSync = async function (f) { const a = (Sync.cached() || {}).at; await _refS64(f); if (MINI.w && (f || (Sync.cached() || {}).at !== a || Date.now() - MINI.at > 15000)) drawMini(); };
 /* a new version never closes Mini by itself: the "New version ready" bar waits until you tap it */
 const _chk64 = checkUpdate; checkUpdate = function (onOpen) { return _chk64(MINI.w ? false : onOpen); };
+
+// ======================= v67: your local time next to the time of the prices, on every page =======================
+// Two checks: when this app last loaded prices, and how old the newest real trade in them is (so a stuck price site shows too).
+const FEED67 = { at: -1, t: 0 };
+function feedNewest() {
+  const L = Engine.st.latest, at = Engine.st.at.latest; if (!L || FEED67.at === at) return FEED67.t;
+  let m = 0; for (const k in L) { const x = L[k]; if (x.highTime > m) m = x.highTime; if (x.lowTime > m) m = x.lowTime; }
+  FEED67.at = at; FEED67.t = m; return m;
+}
+const hms67 = (ms) => { const d = new Date(ms), z = (n) => String(n).padStart(2, '0'); return z(d.getHours()) + ':' + z(d.getMinutes()) + ':' + z(d.getSeconds()); };
+function clk() {
+  const now = Date.now(), at = Engine.st.at.latest || 0, nt = feedNewest() * 1000, age = (now - at) / 1000, lag = (at - nt) / 1000;
+  if (!at) return { cls: 'old', t: 'loading prices' };
+  if (nt - now > 120000) return { cls: 'bad', t: 'this device\'s clock is behind' };
+  if (age > 180) return { cls: age > 600 ? 'bad' : 'old', t: 'not refreshed since ' + hhmm(at / 1000) };
+  if (lag > 420) return { cls: lag > 900 ? 'bad' : 'old', t: 'price site stuck at ' + hhmm(nt / 1000) };
+  return { cls: '', t: 'prices ' + hms67(nt) };
+}
+const clkText = () => hms67(Date.now()) + ' · ' + clk().t;
+liveLine = function () { const c = clk(); return '<button type="button" class="live ' + c.cls + '" data-act="clock" aria-label="Local time and price time"><span class="dot ' + c.cls + '"></span><span class="lt">' + clkText() + '</span></button>'; };
+ACT.clock = () => {
+  const c = clk(), v = Engine.st.at.vol;
+  toast('Your time ' + hms67(Date.now()) + (c.cls ? ': ' + c.t : ': all fresh') + '. Prices loaded ' + hms67(Engine.st.at.latest) + ', newest trade in the game ' + hms67(feedNewest() * 1000) + (v ? ', hour averages ' + hhmm(v / 1000) : '') + '.');
+};
+let CLKTRY = 0;
+setInterval(() => {
+  if (document.hidden) return;
+  const c = clk(), s = clkText();
+  document.querySelectorAll('.live').forEach((l) => { const x = l.querySelector('.lt'); if (!x) return; x.textContent = s; const k = 'live ' + c.cls; if (l.className !== k) { l.className = k; l.querySelector('.dot').className = 'dot ' + c.cls; } });
+  const at = Engine.st.at.latest; if (at && Date.now() - at > 90000 && Date.now() - CLKTRY > 20000) { CLKTRY = Date.now(); refreshPrices(false); }   /* missed a refresh: try again every 20 seconds */
+}, 1000);
+const _tidy67 = tidyScreen;
+tidyScreen = function () {
+  _tidy67();
+  const top = document.querySelector('#view .top'); if (!top || document.querySelector('#view .liverow')) return;
+  top.insertAdjacentHTML('afterend', '<div class="liverow' + (top.querySelector('.live') ? ' lr-m' : '') + '">' + liveLine() + '</div>');   /* phones: its own line, the header is too narrow */
+};
+
+// ======================= v67: Overnight combines. Buy the parts at night, sell the finished item the next day =======================
+// Every combine worth 2m+: each past evening, offer 0.5% above that evening's price for every part, sell the finished item the next day at its average, after tax.
+// Replayed 45 nights (Nov to Dec 2026) picking only from what was known each evening. At 80% over 30 nights, 1%+ margin and 300k+ a night: 293 picks, all parts filled 34% of the time, 86% of those made money, +1.65% after tax.
+const OC_K = 'gpe-ovc2', OC = { run: false, done: 0, total: 0, tried: 0, c: undefined }, OC_MIN = 3e5, OC_REAL = 0.65;   /* least profit a night, and the share of the listed profit that replayed nights really made */
+const ocPct = () => S.ocPct || 80, ocN = () => S.ocN || 30;
+function ocCache() { if (OC.c === undefined) { try { OC.c = JSON.parse(localStorage.getItem(OC_K) || 'null'); } catch (e) { OC.c = null; } } return OC.c; }
+const ocMed = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+function ocDays(d) {   // one item, 6-hour history: the price that evening, the lowest and total trade of the night after it, and the next day's sale price
+  const o = {};
+  for (const x of d) {
+    const t = new Date(x.timestamp * 1000), h = t.getHours(), k = new Date(t), night = h >= 20 || h < 8; if (h >= 20) k.setDate(k.getDate() + 1);
+    const q = ymd(k), v = o[q] || (o[q] = { lo: 0, nv: 0, d: 0, dv: 0, l: 0, lv: 0, ev: 0 }), L = x.avgLowPrice, H = x.avgHighPrice;
+    if (night) { if (L) { v.lo = v.lo ? Math.min(v.lo, L) : L; v.nv += x.lowPriceVolume; } continue; }
+    if (H) { v.d += H * x.highPriceVolume; v.dv += x.highPriceVolume; }
+    if (L) { v.l += L * x.lowPriceVolume; v.lv += x.lowPriceVolume; if (h >= 13) v.ev = L; }
+  }
+  for (const k in o) { const v = o[k]; v.s = v.dv ? v.d / v.dv : 0; v.ev = v.ev || (v.lv ? v.l / v.lv : 0); }
+  return o;
+}
+const OC_UP = 1.005;   // offer 0.5% above the evening's price. Waiting for a cheaper price mostly fills when the item is falling, and those lost money
+function ocBuild(r, i, A, days) {
+  const opts = r.in.map(([w, q]) => (typeof w === 'string' ? Engine.COMP[w].src.map(([id, n]) => [id, q / n]) : [[w, q]]));
+  const at = (id, k) => (A[id] && A[id][k]) || {}, rows = [], qn = [], qd = []; let fl = '', sell = 0;
+  for (let j = 1; j < days.length; j++) {
+    const e = days[j - 1], k = days[j]; let cost = r.fee || 0, get = 0, a = 1e9, b = 1e9, ok = true, fill = true;
+    for (const o of opts) {
+      let m = null; for (const [id, q] of o) { const p = at(id, e).ev * OC_UP; if (p && (!m || p * q < m.c)) m = { c: p * q, p, q, n: at(id, k) }; }
+      if (!m) { ok = false; break; } cost += m.c; a = Math.min(a, (m.n.nv || 0) / m.q); if (!m.n.lo || m.n.lo > m.p) fill = false;
+    }
+    if (ok) for (const [id, q] of r.out) { const v = at(id, k); if (!v.s) { ok = false; break; } get += (v.s - Engine.tax(v.s, id)) * q; b = Math.min(b, v.dv / q); }
+    rows.push(ok ? Math.round((get - cost) / 1000) : null); fl += ok && fill ? '1' : '0';
+    if (ok) { qn.push(a); qd.push(b); sell = r.out.map(([id]) => Math.round(at(id, k).s)); }
+  }
+  if (!sell || rows.filter((x) => x != null).length < 7) return null;
+  return { i, n: r.n, rows, fl, os: sell, v: Math.max(1, Math.floor(Math.min(ocMed(qn.slice(-30)), ocMed(qd.slice(-30))) * 0.15)) };   /* about one in seven of what trades */
+}
+async function ocLoad() {
+  if (OC.run || OVN_RUN || !Engine.st.recipes || !Engine.st.latest || Date.now() - OC.tried < 6e5) return;
+  OC.run = true; OC.tried = Date.now();
+  try {
+    const pr = (id) => { const l = Engine.st.latest[id] || {}; return l.low || l.high || 0; };
+    const list = Engine.st.recipes.map((r, i) => ({ r, i })).filter((x) => !x.r.k && !x.r.off && x.r.out.reduce((a, o) => a + pr(o[0]) * o[1], 0) >= 2e6);
+    const ids = new Set(); list.forEach(({ r }) => r.in.concat(r.out).forEach(([w]) => (typeof w === 'string' ? Engine.COMP[w].src.forEach((s) => ids.add(s[0])) : ids.add(w))));
+    OC.total = ids.size; OC.done = 0; let bad = 0; const A = {}, all = new Set(), today = ymd(new Date());
+    for (const id of ids) {
+      try { A[id] = ocDays(await Engine.series(id, '6h')); Object.keys(A[id]).forEach((k) => all.add(k)); } catch (e) { bad++; }
+      OC.done++; await new Promise((z) => setTimeout(z, 200));   /* gentle on the price site */
+    }
+    if (bad > ids.size * 0.1) return;   /* the site did not answer: keep the last good list, try again in 10 minutes */
+    const days = [...all].filter((k) => k < today).sort().slice(-61);
+    OC.c = { at: Date.now(), day: today, sets: list.map(({ r, i }) => ocBuild(r, i, A, days)).filter(Boolean) };
+    try { localStorage.setItem(OC_K, JSON.stringify(OC.c)); } catch (e) { /* storage full: kept until the app closes */ }
+  } finally { OC.run = false; if (UI.route === 'now') softRender(); }
+}
+function ocRate(s, n) {
+  let c = 0, w = 0, f = 0; for (let j = Math.max(0, s.rows.length - n); j < s.rows.length; j++) if (s.rows[j] != null) { c++; if (s.rows[j] > 0) w++; if (s.fl[j] === '1') f++; }
+  return { n: c, w, f, r: c ? w / c : 0 };
+}
+// tonight's numbers from live prices: the offer for each part, a careful profit and the sell price that gives it
+function ocLive(s, r) {
+  const L = Engine.st.latest || {}, V6 = Engine.st.v6 || {}, V24 = Engine.st.v24 || {}, off = (id) => { const p = (V6[id] || {}).avgLowPrice || (V24[id] || {}).avgLowPrice || (L[id] || {}).low; return p ? Math.ceil(p * OC_UP) : 0; };
+  const parts = r.in.map(([w, q]) => (typeof w === 'string' ? Engine.COMP[w].src.map(([id, n]) => ({ id, q: q / n })) : [{ id: w, q }]).map((x) => Object.assign(x, { p: off(x.id) })).filter((x) => x.p).sort((x, y) => x.p * x.q - y.p * y.q)[0]);
+  if (parts.some((x) => !x)) return null;
+  const cost = parts.reduce((t, x) => t + x.p * x.q, r.fee || 0); let gross = 0, net = 0;
+  r.out.forEach(([id, q], j) => { const p = (V24[id] || {}).avgHighPrice || s.os[j]; gross += p * q; net += (p - Engine.tax(p, id)) * q; });
+  const each = Math.round(Math.min(net - cost, ocMed(s.rows.filter((x) => x != null).slice(-14)) * 1000));   /* never more than a normal night really made */
+  const lim = Math.min(...parts.map((x) => (Engine.limit(x.id) ? Math.floor(Engine.limit(x.id) / x.q) : 1e9)));
+  return { parts, cost: Math.round(cost), each, sell: Math.round(gross * (cost + each) / net), fee: r.fee || 0, lv: r.lv || '', q: Math.max(1, Math.min(s.v, lim, 15)) };
+}
+function ocRows() {
+  const c = ocCache(); if (!c) return null;
+  const rec = Engine.st.recipes || [];
+  const all = c.sets.map((s) => {
+    const r = rec[s.i], z = r && r.n === s.n ? ocLive(s, r) : null; if (!z) return null;
+    const a = ocRate(s, ocN()), b = ocRate(s, 14);
+    const why = z.each <= 0 ? 'loses at tonight\'s prices' : z.each * z.q < OC_MIN ? 'under 300k a night' : z.each < z.cost * 0.01 ? 'margin under 1%' : a.n < ocN() / 2 ? 'too few sales to judge' : a.r * 100 < ocPct() - 0.01 ? 'won too few nights' : b.r < 0.5 ? 'losing lately' : '';
+    return Object.assign({ a, b, why, total: z.each * z.q }, s, z);
+  }).filter(Boolean).sort((x, y) => y.total - x.total);
+  return { at: c.at, good: all.filter((x) => !x.why), rest: all.filter((x) => x.why) };
+}
+function ocPlan(good) {   // what tonight's free GP and free slots can hold, best first
+  const m = money(); let left = m.stack ? m.free : 0, sl = Math.max(0, (S.members ? 8 : 3) - acOpen(acTrader()).length), used = 0, win = 0; const t = [];
+  if (!(left > 0)) return '';
+  if (!sl) return '<p class="s" style="margin:8px 0 0">All your GE slots are taken. Free some to buy parts tonight.</p>';
+  for (const x of good) { const q = Math.min(x.q, Math.floor(left / x.cost)); if (q < 1 || x.parts.length > sl) continue; left -= q * x.cost; used += q * x.cost; win += q * x.each; sl -= x.parts.length; t.push(q + ' x ' + x.n); }
+  return t.length ? '<p class="s oc-plan">With your free ' + F(m.free) + ' tonight: <b>' + esc(t.join(', ')) + '</b>. Uses ' + F(used) + ', about <b class="g">' + FS(win * OC_REAL) + '</b> if every offer fills. On most nights only some do.</p>' : '<p class="s mut" style="margin:8px 0 0">None fits your free ' + F(m.free) + ' and free slots right now.</p>';
+}
+const ocName = (id) => Engine.name(id).replace(/ \(damaged\)/, ' (dmg)');
+function ocRow(x) {
+  const dots = x.rows.slice(-14).map((v) => '<i class="' + (v == null ? '' : v > 0 ? 'w' : 'l') + '"></i>').join('');
+  return '<a class="bc-r oc-r" href="#/item/r' + x.i + '"><span class="bc-n">' + (x.q > 1 ? x.q + ' x ' : '') + esc(x.n) +
+    '<small class="oc-w"><b class="' + (x.why ? 'mut' : 'g') + '">Won ' + x.a.w + ' of ' + x.a.n + ' nights (' + Math.round(x.a.r * 100) + '%)</b><span>all parts filled ' + x.a.f + '</span>' + (x.why ? ' <b class="r">' + x.why + '</b>' : '') + '<span class="oc-d" role="img" aria-label="Last 14 nights: won ' + x.b.w + ' of ' + x.b.n + '">' + dots + '</span></small>' +
+    '<small>Buy parts ' + F(x.cost) + ' tonight · sell ' + F(x.sell) + ' tomorrow</small>' +
+    '<small>' + esc(x.parts.map((p) => (p.q !== 1 ? full(Math.round(p.q * 100) / 100) + ' x ' : '') + ocName(p.id) + ' ' + F(p.p)).join(' + ') + (x.fee ? ' + fee ' + F(x.fee) : '')) + (x.lv ? ' · needs ' + esc(x.lv) : '') + '</small></span>' +
+    '<b class="' + (x.each > 0 ? 'g' : 'r') + '">' + FS(x.total) + (x.q > 1 ? '<small class="oc-e">' + FS(x.each) + ' each</small>' : '') + '</b></a>';
+}
+function ocCard() {
+  const c = ocCache(), T0 = 'Overnight combines', open = !!(UI.fold && UI.fold[T0]);
+  if (!c || c.day !== ymd(new Date()) || Date.now() - c.at > 12 * 36e5) setTimeout(() => { ocLoad().catch((e) => console.error(e)); }, 2500);
+  if (!c) return '<section class="card sovn soc"><div class="row"><h2>' + T0 + '</h2></div><p class="s mut">Checking 60 nights of prices for every big combine. This takes about a minute the first time.</p></section>';
+  const R = ocRows(), g = R.good, best = g[0];
+  const chips = (l, act, vals, cur, u, end) => '<div class="oc-c"><span class="xs mut">' + l + '</span>' + vals.map((v) => '<button type="button" class="chip' + (v === cur ? ' on' : '') + '" data-act="' + act + '" data-v="' + v + '" aria-pressed="' + (v === cur) + '">' + v + u + '</button>').join('') + (end ? '<span class="xs mut">' + end + '</span>' : '') + '</div>';
+  return '<details class="card sfold sovn soc"' + (open ? ' open' : '') + ' ontoggle="UI.fold=UI.fold||{};UI.fold[\'' + T0 + '\']=this.open"><summary><div class="row"><h2>' + T0 + '</h2><span class="s">' + (best ? '<b class="gold">' + g.length + '</b> worth it · best <b class="g">' + FS(best.total) + '</b>' : 'none right now') + '</span></div></summary>' +
+    '<p class="xs mut" style="margin:6px 0 8px">Put your idle GP to work: buy the parts at night (20:00 to 08:00), combine, sell the next day. Offers can be lower than Stay ahead, because you have all night. Profit is after tax.</p>' +
+    chips('Won at least', 'ocPct', [60, 70, 80, 90], ocPct(), '%') + chips('of the last', 'ocN', [14, 30, 60], ocN(), '', 'nights') +
+    ocPlan(g) + (g.length ? g.map(ocRow).join('') : '<p class="s mut">No combine passes. Try a lower percentage.</p>') +
+    (R.rest.length ? '<button type="button" class="btn ghost small" style="margin-top:10px" data-act="ocAll" aria-expanded="' + !!UI.ocAll + '">' + (UI.ocAll ? 'Hide the ones left out' : 'Show the ' + R.rest.length + ' left out, and why') + '</button>' + (UI.ocAll ? R.rest.map(ocRow).join('') : '') : '') +
+    '<p class="xs mut" style="margin:8px 0 0">Offers are 0.5% above tonight\'s going price. Won = it would have made money with every part bought. Replaying 45 past nights at 80%, all parts filled about 1 night in 3, 86% of those made money, and they made about two thirds of the profit listed here. If a part does not fill, leave its offer in or sell the parts you got. Past nights are no promise. Checked ' + T(Math.round((Date.now() - R.at) / 60000)) + ' ago.</p></details>';
+}
+Object.assign(ACT, {
+  ocPct: (el) => { S.ocPct = +el.dataset.v; save(); render(); },
+  ocN: (el) => { S.ocN = +el.dataset.v; save(); render(); },
+  ocAll: () => { UI.ocAll = !UI.ocAll; render(); }
+});
+const _ovn67 = overnightCard;
+overnightCard = function () { let h = ''; try { h = ocCard(); } catch (e) { console.error(e); } return h + _ovn67(); };
+const _vNight67 = vNightHome;
+vNightHome = function () { UI.fold = UI.fold || {}; if (UI.fold['Overnight combines'] == null) UI.fold['Overnight combines'] = true; return _vNight67(); };

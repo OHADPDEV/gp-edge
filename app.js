@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v66';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v67';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
@@ -2053,7 +2053,6 @@ async function refreshSync(force) {
 setInterval(() => { if (!document.hidden) refreshPrices(false); }, 60000);
 Sync.onLive = () => refreshSync(false);   // v37: Firebase pushes each change: fills show within seconds
 setInterval(() => { if (!document.hidden) refreshSync(false); }, 20000);   // backup check every 20s (skipped while the live stream is up)
-setInterval(() => { if (!document.hidden && !typing()) { const l = $('.live'); if (l) l.outerHTML = liveLine(); } }, 15000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshPrices(false); refreshSync(false); } });
 
 (async function start() {
