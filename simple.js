@@ -2002,3 +2002,50 @@ vList = function (cat) {
   let h; ALLV = true; try { h = _vList59(cat); } finally { ALLV = false; }
   return h.replace(' profitable right now', ' items, most profitable first (money losers at the bottom)').replace('<div class="seg in" role="radiogroup" aria-label="Show as">', cashChip() + '<div class="seg in" role="radiogroup" aria-label="Show as">');
 };
+
+// ======================= v60: Overnight picks. Slow big items that are cheaper at night and dearer the next afternoon (real trades, your time zone) =======================
+const OVN_IDS = [10344, 20011, 12424, 12437, 23336, 10350, 10352, 12426, 10342, 20014, 10348, 10346, 10332, 10330, 10340, 10338, 12422, 12825, 12817, 12821, 26376, 26378, 26380];
+const OVN_K = 'gpe-ovn';
+let OVN_RUN = false;
+function ovnCache() { try { return JSON.parse(localStorage.getItem(OVN_K) || 'null'); } catch (e) { return null; } }
+function ovnStat(id, d) {
+  const med = (a) => { const s = a.slice().sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; };
+  const days = {};
+  for (const x of d) { const t = new Date(x.timestamp * 1000), k = ymd(t), h = t.getHours(); (days[k] = days[k] || { n: [], e: [] }); if (h < 9 && x.avgLowPrice) days[k].n.push(x.avgLowPrice); if (h >= 15 && x.avgHighPrice) days[k].e.push(x.avgHighPrice); }
+  const rows = Object.keys(days).sort().map((k) => { const v = days[k]; if (!v.n.length || !v.e.length) return null; const b = v.n.reduce((s, y) => s + y, 0) / v.n.length, s = v.e.reduce((q, y) => q + y, 0) / v.e.length; return { k, b, s, net: s - Engine.tax(s, id) - b }; }).filter(Boolean);
+  if (rows.length < 6) return null;
+  const last = rows.slice(-7), buy = Math.round(med(last.map((r) => r.b))), sell = Math.round(med(last.map((r) => r.s)));
+  return { id, days: rows.length, wins: rows.filter((r) => r.net > 0).length, edge: med(rows.map((r) => r.net / r.b * 100)), buy, sell, gain: sell - Engine.tax(sell, id) - buy };
+}
+async function ovnLoad() {
+  if (OVN_RUN) return; OVN_RUN = true;
+  const out = [];
+  try {
+    for (const id of OVN_IDS) {
+      try { const d = await Engine.series(id, '1h'); const s = ovnStat(id, d || []); if (s) out.push(s); } catch (e) { /* skip this one */ }
+      await new Promise((z) => setTimeout(z, 350));   /* gentle on the price site */
+    }
+    if (out.length) localStorage.setItem(OVN_K, JSON.stringify({ at: Date.now(), rows: out }));
+  } finally { OVN_RUN = false; }
+  if (UI.route === 'now') render();
+}
+function overnightCard() {
+  const c = ovnCache();
+  if (!c || Date.now() - c.at > 6 * 36e5) { setTimeout(ovnLoad, 1500); if (!c) return '<section class="card sovn"><div class="row"><h2>Overnight picks</h2></div><p class="s mut">Checking two weeks of night and day prices for 3rd Age and spirit shields…</p></section>'; }
+  const good = c.rows.filter((r) => r.wins / r.days >= 0.6 && r.edge > 0.3 && r.gain > 0).sort((a, b) => b.wins / b.days * b.edge - a.wins / a.days * a.edge);
+  const bad = c.rows.filter((r) => r.wins / r.days < 0.35 && r.edge < 0).map((r) => Engine.name(r.id).replace(/ \(damaged\)/, ''));
+  const hr = new Date().getHours(), when = hr >= 21 || hr < 9 ? '<b class="gold">Good time now:</b> place the buys before you sleep.' : 'Place the buys from about 22:00; sell from 15:00 the next day.';
+  const open = !!(UI.fold && UI.fold['Overnight picks']);
+  const row = (r) => '<a class="bc-r" href="#/item/f' + r.id + '"><span class="bc-n">' + esc(Engine.name(r.id)) + '<small>Buy ~' + F(r.buy) + ' tonight · sell ~' + F(r.sell) + ' tomorrow · won ' + r.wins + ' of ' + r.days + ' days</small></span><b class="g">' + FS(r.gain) + '</b></a>';
+  return '<details class="card sfold sovn"' + (open ? ' open' : '') + ' ontoggle="UI.fold=UI.fold||{};UI.fold[\'Overnight picks\']=this.open"><summary><div class="row"><h2>Overnight picks</h2><span class="s">' + (good.length ? '<b class="gold">' + good.length + '</b> worth it' : 'none right now') + '</span></div></summary>' +
+    '<p class="xs mut" style="margin:6px 0 4px">' + when + ' Buy with offers at night (cheaper), sell the next afternoon or evening (dearer). Profit after tax, from the last two weeks of real trades.</p>' +
+    (good.length ? good.map(row).join('') : '<p class="s mut">No item passes right now (needs a win on 6 of 10 days and +0.3% after tax).</p>') +
+    (bad.length ? '<p class="xs r" style="margin:8px 0 0">Do not hold overnight: ' + esc([...new Set(bad)].join(', ')) + ' (cheaper by day, the wrong way round).</p>' : '') +
+    '<p class="xs mut" style="margin:6px 0 0">Updated ' + T(Math.round((Date.now() - c.at) / 60000)) + ' ago. These trade a few times a day: a buy can take all night to fill.</p></details>';
+}
+const _vNow60 = vNow;
+vNow = function () {
+  const h = _vNow60(); let c = ''; try { c = overnightCard(); } catch (e) { console.error(e); return h; }
+  let i = h.indexOf('<details class="card sfold sbc"'); if (i < 0) i = h.indexOf('<!--glance-->'); if (i < 0) i = h.lastIndexOf('<button class="btn ghost small sadv"');
+  return i > 0 ? h.slice(0, i) + c + h.slice(i) : h + c;
+};
