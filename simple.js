@@ -2049,3 +2049,185 @@ vNow = function () {
   let i = h.indexOf('<details class="card sfold sbc"'); if (i < 0) i = h.indexOf('<!--glance-->'); if (i < 0) i = h.lastIndexOf('<button class="btn ghost small sadv"');
   return i > 0 ? h.slice(0, i) + c + h.slice(i) : h + c;
 };
+
+// ======================= v61: small account picture top left, one menu top right (Night mode, Favourites, Settings) =======================
+const ICON61 = { menu: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>' };
+const hm61 = (t) => { const d = new Date((t || 0) * 1000); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+function nightOn() { if (S.nightMode && S.nightUntil && Date.now() / 1000 > S.nightUntil) { S.nightMode = false; save(); } return !!S.nightMode; }
+function nextWake() { const w = S.wake == null ? 8 : S.wake, d = new Date(); d.setMinutes(0, 0, 0); d.setHours(w); if (d <= new Date()) d.setDate(d.getDate() + 1); return Math.floor(d / 1000); }
+hdrTools = function () {
+  const n = nightOn(), o = !!UI.hmenu;
+  let h = '<button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button><div class="hmenu"><button class="back hm-btn' + (n ? ' night' : '') + '" data-act="hmenu" aria-expanded="' + o + '" aria-label="Menu">' + (n ? ICON.moon : ICON61.menu) + '</button>';
+  if (o) h += '<div class="hm-pop" role="menu">' +
+    '<button class="hm-i" data-act="night" role="menuitemcheckbox" aria-checked="' + n + '">' + ICON.moon + '<span><b>Night mode</b><small>' + (n ? 'On · alerts off until ' + hm61(S.nightUntil) : 'Night picks, alerts off') + '</small></span><i class="hm-sw' + (n ? ' on' : '') + '"></i></button>' +
+    '<a class="hm-i" href="#/favs" data-act="hmgo">' + ICON.star + '<span><b>Favourites</b><small>' + S.favs.length + ' saved</small></span></a>' +
+    '<a class="hm-i" href="#/settings" data-act="hmgo">' + ICON.wrench + '<span><b>Settings</b></span></a></div>';
+  return h + '</div>';
+};
+ACT.hmenu = () => { UI.hmenu = !UI.hmenu; UI.acctOpen = false; render(); };
+ACT.hmgo = (el) => { UI.hmenu = false; const to = el.getAttribute('href'); if (location.hash === to) render(); else location.hash = to; };
+ACT.night = () => {
+  UI.hmenu = false;
+  if (nightOn()) { S.nightMode = false; S.nightUntil = 0; save(); sendBox('COFFER-NIGHT off').catch(() => toast('Could not reach your PC: alerts come back when it gets the message')); toast('Night mode off: alerts are back on'); }
+  else { S.nightMode = true; S.nightUntil = nextWake(); save(); sendBox('COFFER-NIGHT ' + S.nightUntil).catch(() => toast('Could not reach your PC: alerts may still come')); toast('Night mode on: no alerts until ' + hm61(S.nightUntil)); if (location.hash !== '#/now' && location.hash !== '') { location.hash = '#/now'; return; } }
+  render();
+};
+// the big account bar becomes a small picture in the top left corner
+const _acctBar61 = acctBar;
+acctBar = function () { return ''; };
+function acctMini() {
+  const l = acList(), cur = acCur();
+  const pic = cur === 'all' ? '<span class="av av-all" style="width:28px;height:28px">' + l.length + '</span>' : avSvg(cur, 28);
+  let h = '<button class="acct-mini" data-act="acctMenu" aria-expanded="' + !!UI.acctOpen + '" aria-label="Account: ' + esc(cur === 'all' ? 'all accounts' : cur) + '">' + pic + '</button>';
+  if (UI.acctOpen) {
+    const full = _acctBar61(), i = full.indexOf('<div class="acctmenu"');
+    if (i >= 0) h += '<div class="acct-pop"><div class="acct-now"><b>' + esc(cur === 'all' ? 'All accounts' : cur) + '</b><small>' + (cur === 'all' ? l.length + ' accounts added up' : acLine(cur)) + '</small></div>' + full.slice(i, full.length - 6) + '</div>';
+  }
+  return h;
+}
+ACT.acctMenu = () => { UI.acctOpen = !UI.acctOpen; UI.hmenu = false; render(); };
+document.addEventListener('click', (e) => {
+  if (UI.hmenu && !e.target.closest('.hmenu')) { UI.hmenu = false; render(); }
+  else if (UI.acctOpen && !e.target.closest('.acct-wrap')) { UI.acctOpen = false; render(); }
+});
+const _tidy61 = tidyScreen;
+tidyScreen = function () {
+  _tidy61();
+  document.body.classList.toggle('night-mode', nightOn());
+  const top = document.querySelector('#view .top');
+  const sl = top && top.querySelector('.tr > a[href="#/settings"]'); if (sl && !top.querySelector('.hmenu')) sl.outerHTML = hdrTools();   // Profile had its own settings icon
+  if (top && !top.querySelector('.acct-wrap') && !top.querySelector('[data-act="back"]')) { const w = document.createElement('div'); w.className = 'acct-wrap'; try { w.innerHTML = acctMini(); } catch (e) { return; } top.insertBefore(w, top.firstChild); }
+};
+// Night mode: no pop-ups or system alerts in the app either
+const _showHot61 = showHot;
+showHot = function (f) { if (nightOn()) return; return _showHot61(f); };
+const _notify61 = notifyFill;
+notifyFill = function (t, b, href, cls) { if (!nightOn()) return _notify61(t, b, href, cls); const s = S.sysNotif; S.sysNotif = false; try { return _notify61(t, b, href, cls); } finally { S.sysNotif = s; } };
+
+// ---------- Night mode home: good buys tonight, overnight dumps, slow flips ----------
+let NH61 = 0;
+function vNightHome() {
+  try { Night.ensure(nightCfg(), () => { const t = Date.now(); if (UI.route === 'now' && !typing() && t - NH61 > 1500) { NH61 = t; render(); } }); } catch (e) { console.error(e); }
+  const N = Night.st || {}, res = (N.res || []).slice(0, 8);
+  let h = '<div class="top"><div class="brand"><img class="logo" src="icons/logo-coin.png" alt=""><div><h1>Night mode</h1>' + liveLine() + '</div></div><div class="tr">' + wrench() + '</div></div>';
+  h += '<section class="card snight"><div class="row"><div><h2>Alerts are off until ' + hm61(S.nightUntil) + '</h2><p class="xs mut" style="margin:4px 0 0">No phone, PC or app alerts tonight. Trades are still tracked; it is all waiting in Trades in the morning.</p></div><button class="btn small" data-act="night">Turn off</button></div></section>';
+  let ov = ''; try { UI.fold = UI.fold || {}; if (UI.fold['Overnight picks'] == null) UI.fold['Overnight picks'] = true; ov = overnightCard().replace('<h2>Overnight picks</h2>', '<h2>Good buys tonight</h2>'); } catch (e) { console.error(e); }
+  h += ov;
+  h += '<section class="card sdump"><div class="row"><h2>Overnight dumps</h2><a class="xs gold" href="#/night">All ' + ((N.res || []).length || '') + '</a></div><p class="xs mut" style="margin:4px 0 6px">Busy items that bots dump at night and that come back by morning. Leave a low buy offer, sell when you wake up.</p>';
+  if (N.status === 'loading' && !res.length) h += '<p class="s mut">Reading 15 days of night prices: ' + (N.total ? Math.round(N.done / N.total * 100) : 0) + '%…</p>';
+  else if (!res.length) h += '<p class="s mut">No item passes every check tonight.</p>';
+  h += res.map((r) => '<a class="bc-r" href="#/item/i' + r.id + '"><span class="bc-n">' + esc(r.n) + '<small>Offer ' + F(r.bid) + ' tonight · sell ' + F(r.sell) + ' in the morning · worked ' + Math.round(r.win * 100) + '% of nights</small></span><b class="g">' + FS(r.total) + '</b></a>').join('') + '</section>';
+  let sl = []; try { sl = picks('combine').concat(picks('flips')).filter((x) => x.c.t1 > 90 && x.c.profit > 0 && x.p.total >= 1e5 && x.h.tag !== 'crash' && x.h.tag !== 'lava' && (!x.c.stuck || x.c.stuck < x.p.total)).sort((a, b) => b.p.total - a.p.total).slice(0, 6); } catch (e) { console.error(e); }
+  if (sl.length) h += '<section class="card sdump"><div class="row"><h2>Slow flips</h2><span class="xs mut">take hours, pay more</span></div>' + sl.map((x) => '<a class="bc-r" href="#/item/' + x.c.key + '"><span class="bc-n">' + esc(shortName(x.c)) + '<small>' + (x.c.cat === 'combine' ? 'Combo' : 'Flip') + ' · about ' + T(x.c.t1) + ' to buy and sell · ' + FS(x.c.profit) + ' each</small></span><b class="g">' + FS(x.p.total) + '</b></a>').join('') + '</section>';
+  return h;
+}
+const _vNow61 = vNow;
+vNow = function () { return nightOn() ? vNightHome() : _vNow61(); };
+
+// ======================= v61: Detailed mode shows a lot more =======================
+// 1. item page: 7-day price graph with your own buys and sales on it, best hours, your record, buy-limit countdown
+const H61 = {};
+function series7(id) {
+  const c = H61[id];
+  if (!c || (!c.loading && Date.now() - c.at > 6e5)) {
+    H61[id] = { loading: true, d: c && c.d, at: Date.now() };
+    Engine.series(id, '1h').then((d) => { H61[id] = { d: d || [], at: Date.now() }; if (UI.route === 'item' && !typing()) render(); }).catch(() => { H61[id] = { d: [], at: Date.now() }; });
+  }
+  return (H61[id] || {}).d;
+}
+function itemDetailCard(id) {
+  const d = series7(id); if (!d) return '<section class="card sdet"><h2>Price, last 7 days</h2><p class="s mut">Loading…</p></section>';
+  const now = Date.now() / 1000, t0 = now - 7 * 86400, pts = d.filter((x) => x.timestamp >= t0 && (x.avgHighPrice || x.avgLowPrice));
+  if (pts.length < 6) return '<section class="card sdet"><h2>Price, last 7 days</h2><p class="s mut">Too few trades this week to draw it.</p></section>';
+  const mine = allTx().filter((r) => r.id === id && r.t >= t0);
+  const vals = []; pts.forEach((x) => { if (x.avgHighPrice) vals.push(x.avgHighPrice); if (x.avgLowPrice) vals.push(x.avgLowPrice); }); mine.forEach((r) => { if (r.p) vals.push(r.p); });
+  vals.sort((a, b) => a - b); const lo = vals[Math.floor(vals.length * 0.02)], hi = vals[Math.ceil(vals.length * 0.98) - 1] || vals[vals.length - 1], sp = (hi - lo) || 1;
+  const W = 320, H = 120, X = (t) => ((t - t0) / (now - t0)) * W, Y = (v) => H - 6 - (Math.min(hi, Math.max(lo, v)) - lo) / sp * (H - 14);
+  const line = (k) => { let s = ''; pts.forEach((x) => { if (x[k]) s += (s ? 'L' : 'M') + X(x.timestamp).toFixed(1) + ' ' + Y(x[k]).toFixed(1); }); return s; };
+  const near = (t, k) => { let b = null, bd = 1e9; for (const x of pts) { const dd = Math.abs(x.timestamp - t); if (x[k] && dd < bd) { bd = dd; b = x[k]; } } return b; };
+  let days = ''; for (let i = 1; i < 7; i++) { const dt = new Date((t0 + i * 86400) * 1000); dt.setHours(0, 0, 0, 0); const x = X(dt / 1000); if (x > 0 && x < W) days += '<line class="dd" x1="' + x.toFixed(1) + '" y1="0" x2="' + x.toFixed(1) + '" y2="' + H + '"/>'; }
+  const dots = mine.map((r) => { const v = r.p || near(r.t, r.s === 'b' ? 'avgLowPrice' : 'avgHighPrice'); return v ? '<circle class="' + (r.s === 'b' ? 'mb' : (r.pr != null && r.pr < 0 ? 'ml' : 'ms')) + '" cx="' + X(r.t).toFixed(1) + '" cy="' + Y(v).toFixed(1) + '" r="4"><title>' + (r.s === 'b' ? 'You bought ' : 'You sold ') + full(r.q) + ' at ' + full(v) + '</title></circle>' : ''; }).join('');
+  // best hours (your clock)
+  const byH = Array.from({ length: 24 }, () => ({ l: [], h: [] }));
+  for (const x of pts) { const hr = new Date(x.timestamp * 1000).getHours(); if (x.avgLowPrice) byH[hr].l.push(x.avgLowPrice); if (x.avgHighPrice) byH[hr].h.push(x.avgHighPrice); }
+  const avg = (a) => a.reduce((s, v) => s + v, 0) / a.length, all = pts.map((x) => x.avgHighPrice || x.avgLowPrice), dayAvg = avg(all);
+  let bH = -1, bV = Infinity, sH = -1, sV = -Infinity;
+  byH.forEach((o, i) => { if (o.l.length >= 2) { const v = avg(o.l); if (v < bV) { bV = v; bH = i; } } if (o.h.length >= 2) { const v = avg(o.h); if (v > sV) { sV = v; sH = i; } } });
+  const pc = (v) => (v / dayAvg - 1) * 100, hh = (i) => String(i).padStart(2, '0') + ':00';
+  const rb = recBook().items[id], li = typeof limInfo === 'function' ? limInfo(id) : null;
+  const facts = [];
+  if (bH >= 0) facts.push(['Cheapest to buy', 'around ' + hh(bH), F(bV) + ' (' + pc(bV).toFixed(1) + '%)']);
+  if (sH >= 0) facts.push(['Best to sell', 'around ' + hh(sH), F(sV) + ' (+' + Math.max(0, pc(sV)).toFixed(1) + '%)']);
+  facts.push(['Your record, 2 weeks', rb ? rb.w + ' win' + (rb.w === 1 ? '' : 's') + ', ' + rb.l + ' loss' + (rb.l === 1 ? '' : 'es') : 'no sales yet', rb ? (rb.n ? Math.round(rb.w / rb.n * 100) + '% won · ' : '') + FS(rb.pr) : '']);
+  if (li) facts.push(['Buy limit', li.q ? full(li.q) + ' of ' + full(li.lim) + ' used' : 'all ' + full(li.lim) + ' free', li.q ? 'resets in ' + T(li.left) : 'every 4 hours']);
+  return '<section class="card sdet"><div class="row"><h2>Price, last 7 days</h2><span class="xs mut"><i class="lg lg-b"></i>you bought <i class="lg lg-s"></i>you sold</span></div>' +
+    '<svg class="det7" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-label="Price over the last 7 days">' + days + '<path class="ph" d="' + line('avgHighPrice') + '"/><path class="pl" d="' + line('avgLowPrice') + '"/>' + dots + '</svg>' +
+    '<div class="row xs mut"><span>7 days ago</span><span><i class="lg lg-h"></i>sell price <i class="lg lg-l"></i>buy price</span><span>now</span></div>' +
+    '<div class="detf">' + facts.map((f) => '<div><div class="xs mut">' + f[0] + '</div><div class="s"><b>' + f[1] + '</b></div><div class="xs mut">' + f[2] + '</div></div>').join('') + '</div></section>';
+}
+const _vItem61 = vItem;
+vItem = function (key) {
+  const h = _vItem61(key); if (S.simple || !key) return h;
+  let id = 0; try { id = key[0] === 'r' ? outId(Engine.byKey(key)) : +key.slice(1); } catch (e) { return h; }
+  let c = ''; try { c = itemDetailCard(id); } catch (e) { console.error(e); return h; }
+  const i = h.indexOf('<section class="card swait"'), j = h.indexOf('<section class="card shide"'), k = h.lastIndexOf('<button class="btn ghost small sup');
+  const at = i > 0 ? i : j > 0 ? j : k; return at > 0 ? h.slice(0, at) + c + h.slice(at) : h + c;
+};
+// 2. Home: profit by hour today, and each account's share
+function todayHoursCard() {
+  const t0 = new Date(); t0.setHours(0, 0, 0, 0); const s0 = t0 / 1000;
+  const sales = allTx().filter((r) => r.s === 's' && r.pr != null && r.t >= s0);
+  const by = Array(24).fill(0); sales.forEach((r) => { by[new Date(r.t * 1000).getHours()] += r.pr; });
+  const tot = by.reduce((a, v) => a + v, 0), mx = Math.max(1, ...by.map(Math.abs)), W = 320, H = 70, bw = W / 24, nowH = new Date().getHours();
+  const bars = by.map((v, i) => { const hgt = Math.abs(v) / mx * (H / 2 - 4); return '<rect class="' + (v >= 0 ? 'bp' : 'bn') + (i === nowH ? ' bnow' : '') + '" x="' + (i * bw + 1).toFixed(1) + '" y="' + (v >= 0 ? H / 2 - hgt : H / 2).toFixed(1) + '" width="' + (bw - 2).toFixed(1) + '" height="' + Math.max(v ? 1.5 : 0, hgt).toFixed(1) + '"><title>' + String(i).padStart(2, '0') + ':00 ' + FS(v) + '</title></rect>'; }).join('');
+  const first = sales.length ? Math.min(...sales.map((r) => r.t)) : 0, hrs = first ? Math.max(1, (Date.now() / 1000 - first) / 3600) : 0;
+  const best = by.indexOf(Math.max(...by));
+  let acc = '';
+  try { const l = acList(); if (l.length > 1) acc = '<div class="detacc">' + l.map((n) => { const v = acToday(n); return '<div class="row s"><span>' + avSvg(n, 18) + ' ' + esc(n) + '</span><b class="' + (v >= 0 ? 'g' : 'r') + '">' + FS(v) + '</b></div>'; }).join('') + '</div>'; } catch (e) { /* one account */ }
+  return '<section class="card sdet"><div class="row"><h2>Today by the hour</h2><b class="' + (tot >= 0 ? 'g' : 'r') + '">' + FS(tot) + '</b></div>' +
+    '<svg class="dethr" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" aria-label="Profit for each hour today"><line class="mid" x1="0" y1="' + H / 2 + '" x2="' + W + '" y2="' + H / 2 + '"/>' + bars + '</svg>' +
+    '<div class="row xs mut"><span>00:00</span><span>12:00</span><span>23:00</span></div>' +
+    '<p class="xs mut" style="margin:4px 0 0">' + (sales.length ? sales.length + ' sales · ' + FS(tot / hrs) + ' an hour since your first sale today' + (by[best] > 0 ? ' · best hour ' + String(best).padStart(2, '0') + ':00 (' + FS(by[best]) + ')' : '') : 'No sales yet today.') + '</p>' + acc + '</section>';
+}
+const _vNow61b = vNow;
+vNow = function () {
+  const h = _vNow61b(); if (S.simple || nightOn()) return h;
+  let c = ''; try { c = todayHoursCard(); } catch (e) { console.error(e); return h; }
+  const i = h.indexOf('</section>'); return i > 0 ? h.slice(0, i + 10) + c + h.slice(i + 10) : h + c;
+};
+// 3. Trades: profit per item (count, wins, total, average hold time)
+function itemTableCard() {
+  const tx = allTx(), t0 = Date.now() / 1000 - 30 * 86400, rows = {};
+  const buysBy = {}; tx.filter((r) => r.s === 'b').forEach((r) => { (buysBy[r.id] = buysBy[r.id] || []).push(r.t); });
+  for (const r of tx) {
+    if (r.s !== 's' || r.pr == null || r.t < t0) continue;
+    const o = rows[r.id] || (rows[r.id] = { id: r.id, n: 0, w: 0, pr: 0, hold: [] }); o.n++; o.pr += r.pr; if (r.pr > 0) o.w++;
+    const b = (buysBy[r.id] || []).filter((t) => t <= r.t && r.t - t < 7 * 86400); if (b.length) o.hold.push(r.t - Math.max(...b));
+  }
+  const list = Object.values(rows).sort((a, b) => b.pr - a.pr); if (!list.length) return '';
+  const N = UI.tblAll ? list.length : 12, sum = list.reduce((a, r) => a + r.pr, 0);
+  return '<section class="card sdet"><div class="row"><h2>Profit per item, 30 days</h2><b class="' + (sum >= 0 ? 'g' : 'r') + '">' + FS(sum) + '</b></div><div class="dett"><div class="dt-h xs mut"><span>Item</span><span>Sales</span><span>Won</span><span>Held</span><span>Profit</span></div>' +
+    list.slice(0, N).map((r) => { const hd = r.hold.length ? r.hold.reduce((a, v) => a + v, 0) / r.hold.length / 60 : null; return '<a class="dt-r s" href="#/item/i' + r.id + '"><span class="dt-n">' + esc(Engine.name(r.id)) + '</span><span>' + r.n + '</span><span>' + Math.round(r.w / r.n * 100) + '%</span><span>' + (hd == null ? '–' : T(hd)) + '</span><b class="' + (r.pr >= 0 ? 'g' : 'r') + '">' + FS(r.pr) + '</b></a>'; }).join('') + '</div>' +
+    (list.length > 12 ? '<button class="btn ghost small" data-act="tblAll">' + (UI.tblAll ? 'Show fewer' : 'Show all ' + list.length) + '</button>' : '') + '</section>';
+}
+ACT.tblAll = () => { UI.tblAll = !UI.tblAll; render(); };
+const _vTrades61 = vTrades;
+vTrades = function () { const h = _vTrades61(); if (S.simple) return h; let c = ''; try { c = itemTableCard(); } catch (e) { console.error(e); } return h + c; };
+// 4. Discover: trades an hour, usual time to sell and the overnight edge under every row
+let DET61 = false;
+const _sRow61 = sRow;
+sRow = function (o) {
+  if (!DET61 || !o || !o.href || o.href.indexOf('#/item/') !== 0) return _sRow61(o);
+  try {
+    const key = o.href.slice(7), c = Engine.byKey(key); if (!c) return _sRow61(o);
+    const id = outId(c), bits = [];
+    if (c.vol >= 1) bits.push(F(c.vol) + ' trade/h'); else bits.push('under 1 trade/h');
+    if (isFinite(c.sellMin) && c.sellMin > 0) bits.push('sells ~' + T(c.sellMin));
+    const ov = (ovnCache() || { rows: [] }).rows.find((r) => r.id === id), nr = ((Night.st || {}).res || []).find((r) => r.id === id);
+    if (ov) bits.push('night ' + (ov.edge >= 0 ? '+' : '') + ov.edge.toFixed(1) + '%'); else if (nr) bits.push('night dip ' + (nr.dip * 100).toFixed(1) + '%');
+    if (bits.length) o = Object.assign({}, o, { s: o.s + '<span class="sr-d">' + bits.join(' · ') + '</span>' });
+  } catch (e) { /* plain row */ }
+  return _sRow61(o);
+};
+const _vDiscover61 = vDiscover;
+vDiscover = function () { DET61 = !S.simple; try { return _vDiscover61(); } finally { DET61 = false; } };

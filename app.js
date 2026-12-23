@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v60';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v61';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
@@ -395,7 +395,8 @@ function noTopicCard(what) {
 }
 
 const searchBar = () => '<label class="search">' + ICON.search + '<span hidden>Search any item</span><input type="search" data-search placeholder="Search any item" value="' + esc(UI.q) + '" autocomplete="off"></label><div id="sug"></div>';
-const wrench = () => '<button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button>' + nightLink() + favLink() + '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>';
+const wrench = () => hdrTools();
+function hdrTools() { return '<button class="back" data-act="refresh" aria-label="Refresh prices">' + ICON.refresh + '</button>' + nightLink() + favLink() + '<a class="back" href="#/settings" aria-label="Settings">' + ICON.wrench + '</a>'; }   // v61: simple.js swaps it for the menu
 // ---------- profit meters: drag between buying instantly and buying with an offer ----------
 // The main meter moves every item together; each item row has its own meter to fine-tune one piece.
 // Profit each = profit at offer prices - what you pay above the offer price for each item.
