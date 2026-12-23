@@ -1891,3 +1891,53 @@ function tidyScreen() {
 }
 const _render55 = render;
 render = function () { _render55(); try { tidyScreen(); } catch (e) { console.error(e); } };
+
+// ======================= v57: gold DO NOT MISS banner with a countdown on every page, and the big-chance log (pattern) =======================
+const HOTBAR = 'gpe-hotbar-x';
+function hbHidden() { try { return JSON.parse(localStorage.getItem(HOTBAR) || '{}'); } catch (e) { return {}; } }
+function hotLive() { const h = Sync.hot; if (!h || !h.key || h.ended || h.exp * 1000 <= Date.now()) return null; return hbHidden()[h.at] ? null : h; }
+const _hotNow57 = hotNow;
+hotNow = function () { const h = _hotNow57(); return h && h.ended ? null : h; };   /* your PC says it ended: no pop-up */
+function hotBar() {
+  let el = document.getElementById('hotbar'); const h = hotLive();
+  if (!h) { if (el) el.remove(); document.body.classList.remove('has-hotbar'); return; }
+  if (!el || el.dataset.at !== String(h.at)) {
+    if (el) el.remove();
+    el = document.createElement('div'); el.id = 'hotbar'; el.dataset.at = String(h.at); el.setAttribute('role', 'status');
+    el.innerHTML = '<a class="hb-go" href="#/item/' + h.key + '"><span class="hb-tag">DO NOT MISS</span><span class="hb-n">' + (h.how === 'Make' ? 'Make ' : 'Flip ') + esc(h.n) + '</span><b class="hb-pr">' + FS(h.pr) + '</b><span class="hb-t" aria-label="Time left"></span></a><button class="hb-x" aria-label="Hide this banner">&times;</button>';
+    el.querySelector('.hb-x').addEventListener('click', (e) => { e.preventDefault(); const x = hbHidden(); x[h.at] = 1; const ks = Object.keys(x); if (ks.length > 30) delete x[ks[0]]; localStorage.setItem(HOTBAR, JSON.stringify(x)); hotBar(); });
+    document.body.prepend(el); document.body.classList.add('has-hotbar');
+  }
+  const s = Math.max(0, Math.round(h.exp - Date.now() / 1000));
+  el.querySelector('.hb-t').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+  el.classList.toggle('hb-late', s < 300);
+}
+setInterval(() => { try { hotBar(); } catch (e) { /* next second */ } }, 1000);
+const _onHot57 = Sync.onHot;
+Sync.onHot = () => { try { hotBar(); } catch (e) { /* ignore */ } if (_onHot57) _onHot57(); };
+Sync.onHotlog = () => { if (UI.route === 'now') render(); };
+/* the pattern: how many big chances a day, at what hours, how long they last, which ones you got told about */
+function bigChancesCard() {
+  const L = (Sync.hotlog || []).filter((r) => r && r.at).sort((a, b) => b.at - a.at);
+  const day = (t) => ymd(new Date(t * 1000)), today = ymd(new Date()), yd = ymd(new Date(Date.now() - 864e5));
+  const tl = L.filter((r) => day(r.at) === today), real = (x) => x.filter((r) => !r.spike);
+  const night = real(tl).filter((r) => new Date(r.at * 1000).getHours() < 8).length;
+  const days = new Set(L.map((r) => day(r.at))).size || 1, avg = real(L).length / Math.max(1, Math.min(14, days));
+  const hrs = new Array(24).fill(0); real(L).forEach((r) => { hrs[new Date(r.at * 1000).getHours()]++; });
+  const mx = Math.max(1, ...hrs), best = hrs.map((n, i) => [n, i]).filter((x) => x[0]).sort((a, b) => b[0] - a[0]).slice(0, 3).map((x) => String(x[1]).padStart(2, '0') + ':00');
+  const hl = Sync.hot, lasted = (r) => r.end ? 'lasted ' + Math.max(1, Math.round((r.end - r.at) / 60)) + ' min' : (hl && hl.key === r.key && !hl.ended && hl.exp * 1000 > Date.now() ? 'live now' : 'end not measured');
+  const row = (r) => '<a class="bc-r" href="' + (r.key ? '#/item/' + r.key : '#/now') + '"><span class="bc-tm">' + (day(r.at) === today ? '' : day(r.at).slice(5).split('-').reverse().join('/') + ' ') + hm(r.at) + '</span><span class="bc-n">' + esc(r.n) +
+    '<small>' + (r.spike ? 'short spike' : r.sent ? 'you got the alert' : 'no alert (daily limit)') + ' · ' + lasted(r) + (r.med ? ' · normal ' + FS(r.med) : '') + '</small></span><b class="' + (r.spike ? 'mut' : 'g') + '">' + FS(r.pr) + '</b></a>';
+  const strip = '<div class="bc-hrs" aria-label="Big chances by hour of day">' + hrs.map((n, i) => '<i title="' + i + ':00 · ' + n + '" style="height:' + (4 + Math.round(26 * n / mx)) + 'px" class="' + (n ? 'on' : '') + '"></i>').join('') + '</div><div class="bc-ax xs mut"><span>00</span><span>06</span><span>12</span><span>18</span><span>24</span></div>';
+  const open = !!(UI.fold && UI.fold['Big chances']);
+  return '<details class="card sfold sbc"' + (open ? ' open' : '') + ' ontoggle="UI.fold=UI.fold||{};UI.fold[\'Big chances\']=this.open"><summary><div class="row"><h2>Big chances</h2><span class="s"><b class="gold">' + real(tl).length + '</b> today' + (night ? ' · ' + night + ' overnight' : '') + '</span></div></summary>' +
+    (L.length ? '<div class="grid3 bc-k"><div><div class="xs mut">Today</div><b>' + real(tl).length + '</b></div><div><div class="xs mut">Yesterday</div><b>' + real(L.filter((r) => day(r.at) === yd)).length + '</b></div><div><div class="xs mut">A day, on average</div><b>' + (Math.round(avg * 10) / 10) + '</b></div></div>' +
+      strip + (best.length ? '<p class="xs mut" style="margin:4px 0 8px">Most often around ' + best.join(', ') + '. Short spikes are price jumps that were gone before your PC could check them a second time.</p>' : '') +
+      L.slice(0, 10).map(row).join('') : '<p class="s mut">No big chances logged yet. Your PC writes every one down, day and night, so a pattern shows here.</p>') + '</details>';
+}
+const _vNow57 = vNow;
+vNow = function () {
+  const h = _vNow57(); let c = ''; try { c = bigChancesCard(); } catch (e) { console.error(e); return h; }
+  let i = h.indexOf('<!--glance-->'); if (i < 0) i = h.lastIndexOf('<button class="btn ghost small sadv"');
+  return i > 0 ? h.slice(0, i) + c + h.slice(i) : h + c;
+};
