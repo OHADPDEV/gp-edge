@@ -1976,3 +1976,29 @@ vItem = function (key) {
   const i = h.indexOf('<section class="card shide"'); if (i > 0) return h.slice(0, i) + c + h.slice(i);
   const j = h.lastIndexOf('<button class="btn ghost small sup'); return j > 0 ? h.slice(0, j) + c + h.slice(j) : h + c;
 };
+
+// ======================= v59: every item in the lists, most profitable to least; cash stack ignored unless "Fit my cash" is on =======================
+if (!S.v59) { S.useGp = false; S.sorts = ['profit']; S.sort = 1; S.recRank = false; S.v59 = 1; save(); }   /* Ohad 23.12: see everything by default, plain profit order */
+const _picks59 = picks;
+picks = function (cat, a, b) {
+  const r = _picks59(cat, a, b); if (!ALLV || a) return r;
+  const val = (x) => (x.p && isFinite(x.p.total) ? x.p.total : x.c.profit), ks = curSorts();
+  if (ks.length === 1 && ks[0] === 'profit') return r.slice().sort((x, y) => val(y) - val(x) || y.c.profit - x.c.profit);
+  return r.filter((x) => x.c.profit > 0).concat(r.filter((x) => x.c.profit <= 0).sort((x, y) => val(y) - val(x)));   /* other sorts: losers still at the bottom */
+};
+function cashChip() { return '<button class="chip ' + (S.useGp ? 'on' : '') + '" data-act="fitcash" aria-pressed="' + !!S.useGp + '" title="Only show what your free GP can buy">Fit my cash' + (S.useGp ? ' (on)' : '') + '</button>'; }
+ACT.fitcash = () => { S.useGp = !S.useGp; S.showN = 25; BEST.at = 0; save(); render(); toast(S.useGp ? 'Showing only what your free GP can buy' : 'Showing everything, whatever your cash'); };
+function allNote(cat) {
+  let n = 0, lose = 0; try { const r = picks(cat); n = r.length; lose = r.filter((x) => x.c.profit <= 0).length; } catch (e) { return ''; }
+  return '<p class="xs mut sallnote">' + full(n) + ' items, most profitable first' + (lose ? ': the last ' + full(lose) + ' lose money right now' : '') + '. ' + (S.useGp ? 'Only what your free GP can buy.' : 'Your cash is not taken into account.') + '</p>';
+}
+const _vDiscover59 = vDiscover;
+vDiscover = function () {
+  let h; ALLV = true; try { h = _vDiscover59(); const cat = S.dcat || 'combine'; const note = allNote(cat), i = h.indexOf('<section class="slist">'); if (i > 0) h = h.slice(0, i) + note + h.slice(i); } finally { ALLV = false; }
+  return h.replace('<button class="chip ' + (UI.showF ? 'on' : '') + '" data-act="showF">', cashChip() + '<button class="chip ' + (UI.showF ? 'on' : '') + '" data-act="showF">').replace('Nothing profitable right now.', 'Nothing here right now.');
+};
+const _vList59 = vList;
+vList = function (cat) {
+  let h; ALLV = true; try { h = _vList59(cat); } finally { ALLV = false; }
+  return h.replace(' profitable right now', ' items, most profitable first (money losers at the bottom)').replace('<div class="seg in" role="radiogroup" aria-label="Show as">', cashChip() + '<div class="seg in" role="radiogroup" aria-label="Show as">');
+};

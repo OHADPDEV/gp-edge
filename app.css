@@ -635,3 +635,5 @@ body.has-hotbar { padding-top: calc(46px + env(safe-area-inset-top, 0px)); }
 .ws-wait { background: rgba(80, 200, 120, .16); color: #6fdc8c; }
 .ws-little { background: rgba(226, 176, 74, .18); color: var(--gold); }
 .ws-sell { background: rgba(255, 120, 100, .16); color: #ff8a7a; }
+.sallnote { margin: 4px 2px 6px; }
+.chip[data-act="fitcash"] { white-space: nowrap; }

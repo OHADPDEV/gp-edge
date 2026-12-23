@@ -174,14 +174,15 @@ const Engine = (() => {
     return w.length ? w : null;
   }
   // A simple flip: buy one item at the low price, sell it at the high price.
-  function calcFlip(id) {
+  function calcFlip(id, loose) {   // v59: loose = also unprofitable, slow and rarely traded items, for the full lists
     const p = price(id); if (!p) return null;
     const lim = limit(id);   // 0 = the wiki has no buy limit for it: still shown, amount comes from how fast it trades
-    if (p.age > 7200 || p.buy < 1) return null;   // v24: traded in the last 2 hours (was 20 min), any price (was 50 gp+)
+    if (p.buy < 1 || (!loose && p.age > 7200)) return null;   // v24: traded in the last 2 hours (was 20 min), any price (was 50 gp+)
     const t = tax(p.sell, id), profit = p.sell - t - p.buy;
-    if (profit <= 0 || profit / p.buy > 0.3) return null;   // huge gaps are usually stale or rigged prices
-    const br = SHARE * p.lv, sr = SHARE * p.hv;
-    if (br <= 0 || sr <= 0) return null;
+    if (!loose && (profit <= 0 || profit / p.buy > 0.3)) return null;   // huge gaps are usually stale or rigged prices
+    let br = SHARE * p.lv, sr = SHARE * p.hv;
+    if (!loose && (br <= 0 || sr <= 0)) return null;
+    if (loose) { br = Math.max(br || 0, 1 / 24); sr = Math.max(sr || 0, 1 / 24); }   // no trades this hour: count at least one a day per side
     return {
       key: 'f' + id, kind: 'flip', cat: 'flips', name: name(id), id, runeCost: 0, finishNow: p.sell - t - p.high, ins: [{ id, label: name(id), qty: 1, unit: p.buy, cost: p.buy, p }],
       outs: [{ id, label: name(id), qty: 1, unit: p.sell, tax: t, p }],
@@ -189,7 +190,7 @@ const Engine = (() => {
       stuck: Math.max(0, p.buy - (p.low - tax(p.low, id))), safe: p.low - tax(p.low, id) - p.buy > 0, worst: p.buy - (p.floor - tax(p.floor, id)),
       risky: riskWhy(p.chase, p.fall, profit, p.buy - (p.floor - tax(p.floor, id)), profit / p.buy),
       rate: Math.min(br, sr), limit: lim, t1: sideMin(br) + sideMin(sr), buyMin: sideMin(br), sellMin: sideMin(sr), craftMin: 0,
-      slots: 1, vol: p.vol, ageMin: p.age / 60, hidden: false, members: members(id), roi: profit / p.buy
+      slots: 1, vol: p.vol, ageMin: p.age / 60, hidden: !!loose && p.age > 21600, members: members(id), roi: profit / p.buy
     };
   }
 
@@ -234,14 +235,14 @@ const Engine = (() => {
     });
     return out;
   }
-  function allFlips() {
+  function allFlips(loose) {
     const out = [];
-    for (const id in st.latest) { const c = calcFlip(+id); if (c) out.push(c); }
+    for (const id in st.latest) { const c = calcFlip(+id, loose); if (c) out.push(c); }
     return out;
   }
   function byKey(key) {
     if (key[0] === 'r') { const i = +key.slice(1); return st.recipes[i] ? calcRecipe(st.recipes[i], i) : null; }
-    if (key[0] === 'f') return calcFlip(+key.slice(1));
+    if (key[0] === 'f') return calcFlip(+key.slice(1)) || calcFlip(+key.slice(1), true);   // v59: unprofitable items open too
     return null;
   }
   function search(q, n = 12) {

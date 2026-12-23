@@ -26,10 +26,10 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v58';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v59';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
-  stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: true,
+  stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
   alerts: { fill: true, slow: true, limit: true, stuck: true, daily: true },
   quiet: { on: false, from: '00:00', to: '08:00', days: '0123456', let: true }, summaryAt: '21:00',
   favs: [], hidden: [], done: {}, pending: [], risk: 'first', price: '0-0', listView: 'cards', fsets: [], fset: ''
@@ -135,28 +135,35 @@ function seeded(k) { let h = UI.seed | 0; for (let i = 0; i < k.length; i++) h =
 const isRisky = (x) => (!!x.c.risky && x.c.cat !== 'skilling') || x.c.t1 > 240;   // riskier, or so slow one takes over 4 hours
 const PKC = {};
 function picks(kind, ignoreLimits, safeOnly) {   // v42: cached 5s per set of inputs
-  const k = [kind, !!ignoreLimits, !!safeOnly, Engine.st.at.latest, Engine.st.at.vol, S.sort, (S.sorts || []).join("+"), S.filt, S.useGp, S.time, S.minProfit, S.maxLoss, S.risk, S.price, S.minVol, S.heatFilter, S.onlySafe, S.skipTax, S.members, S.hidden.length, S.favs.length, S.useGp && !ignoreLimits ? budget() : 0].join("|");
+  const k = [kind, !!ignoreLimits, !!safeOnly, Engine.st.at.latest, Engine.st.at.vol, S.sort, (S.sorts || []).join("+"), S.filt, S.useGp, S.time, S.minProfit, S.maxLoss, S.risk, S.price, S.minVol, S.heatFilter, S.onlySafe, S.skipTax, S.members, S.hidden.length, S.favs.length, S.useGp && !ignoreLimits ? budget() : 0, ALLV && !ignoreLimits].join("|");
   const c = PKC[k]; if (c && Date.now() - c.at < 5000) return c.v.map((x) => Object.assign({}, x));
   for (const kk in PKC) if (Date.now() - PKC[kk].at > 5000) delete PKC[kk];
   const v = picks0(kind, ignoreLimits, safeOnly); PKC[k] = { at: Date.now(), v }; return v.map((x) => Object.assign({}, x));
 }
+// v59: the Discover lists show every item, most profitable first, also the ones that lose money now (ALLV is on only while they draw)
+let ALLV = false;
+function listAll(kind) {
+  if (kind === 'combine' || kind === 'skilling') return Engine.allRecipes(true).filter((c) => c.cat === kind);
+  if (kind === 'simple' || kind === 'flips') return Engine.allFlips(true);
+  return listFor(kind);
+}
 function picks0(kind, ignoreLimits, safeOnly) {
-  const useF = S.filt && !ignoreLimits;
+  const useF = S.filt && !ignoreLimits, all = ALLV && !ignoreLimits;
   const bud = S.useGp && !ignoreLimits ? budget() : Infinity;
   // score = profit per hour, nudged away from flips everyone is on (Too hot) and toward ones still quiet (Hot)
   const sorts = [(a, b) => b.score - a.score, (a, b) => b.p.total - a.p.total, (a, b) => a.c.t1 - b.c.t1, (a, b) => seeded(a.c.key) - seeded(b.c.key)];
   const hf = useF ? (S.heatFilter || 'all') : 'all';
   const risk = safeOnly ? 'safe' : (S.risk || 'first');
   const [plo, phi] = String(useF ? S.price || '0-0' : '0-0').split('-').map(Number);
-  const rows = listFor(kind)
-    .filter((c) => !S.hidden.includes(c.key) && (S.members || !c.members) && c.vol > 0 && (!useF || c.vol >= (S.minVol || 0)) && (!plo || c.cost >= plo) && (!phi || c.cost <= phi))
-    .map((c) => { const p = Engine.plan(c, useF ? S.time : 1440, bud), h = Engine.heat(c); return { c, p, h, score: (c.cat === 'skilling' ? p.total / Math.max(c.playEach * p.amt, 30) * 60 : p.perHour) * Engine.HEAT_MULT[h.tag] }; })
-    .filter((x) => x.p.amt > 0 && x.c.profit > 0 && (!useF || (x.p.total >= S.minProfit && x.p.loss <= S.maxLoss && (!S.onlySafe || x.c.safe) && (!S.skipTax || x.c.tax <= x.c.profit))))
+  const rows = (all ? listAll(kind) : listFor(kind))
+    .filter((c) => !S.hidden.includes(c.key) && (S.members || !c.members) && (all || c.vol > 0) && (!useF || c.vol >= (S.minVol || 0)) && (!plo || c.cost >= plo) && (!phi || c.cost <= phi))
+    .map((c) => { const p = Engine.plan(c, useF ? S.time : all ? 1e9 : 1440, bud), h = Engine.heat(c); return { c, p, h, score: (c.cat === 'skilling' ? p.total / Math.max(c.playEach * p.amt, 30) * 60 : p.perHour) * Engine.HEAT_MULT[h.tag] }; })
+    .filter((x) => (all ? x.p.amt > 0 || bud === Infinity : x.p.amt > 0 && x.c.profit > 0) && (!useF || (x.p.total >= S.minProfit && x.p.loss <= S.maxLoss && (!S.onlySafe || x.c.safe) && (!S.skipTax || x.c.tax <= x.c.profit))))
     .filter((x) => risk !== 'safe' || !isRisky(x))
     .filter((x) => hf === 'all' || (hf === 'fav' ? S.favs.includes(x.c.key) : hf === 'nolava' ? x.h.tag !== 'lava' && x.h.tag !== 'crash' : x.h.tag === hf))
     .sort(sorts[S.sort] || sorts[1]);
   const rs = typeof multiSort === 'function' && S.sorts && (S.sorts.length > 1 || S.sorts[0] === 'safe') ? multiSort(rows) : rows;   // v41: combined sorting
-  return risk === 'first' ? rs.filter((x) => !isRisky(x)).concat(rs.filter(isRisky)) : rs;
+  return risk === 'first' && !all ? rs.filter((x) => !isRisky(x)).concat(rs.filter(isRisky)) : rs;
 }
 // Items that were profitable and dropped out of the market view in the past hour.
 function trackDrops() {
