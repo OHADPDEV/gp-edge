@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v65';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v66';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
@@ -838,7 +838,8 @@ function qstar(key) {
 }
 // item name that opens its item page (flip, make and part numbers side by side)
 const nmLink = (n, id) => id ? '<a class="nm nml" href="#/item/i' + id + '">' + esc(n) + '<span class="mut"> ›</span></a>' : '<div class="nm">' + esc(n) + '</div>';
-function idByName(n) { const k = keyByName(n); return k ? +k.slice(1) : null; }
+const IDN = new Map();   // v66: a name is looked up once; searching thousands of names on every call froze the app
+function idByName(n) { if (IDN.has(n)) return IDN.get(n); const k = keyByName(n), id = k ? +k.slice(1) : null; if (id) IDN.set(n, id); return id; }
 function keyByName(n) {
   const r = Engine.search(n || '', 3).find((x) => x.name.toLowerCase() === String(n).toLowerCase());
   return r ? 'f' + r.id : null;
@@ -1069,7 +1070,7 @@ function hist7(id) {
   const k = id + '|1h', c = HCACHE[k];
   if (!c) {
     HCACHE[k] = { loading: true };
-    loadHist(id, '1h').then((d) => { HCACHE[k] = { d, at: Date.now() }; if (['rescue', 'stuck', 'now', 'trades', 'item', 'discover'].includes(UI.route) && !typing()) render(); })
+    loadHist(id, '1h').then((d) => { HCACHE[k] = { d, at: Date.now() }; if (['rescue', 'stuck', 'now', 'trades', 'item', 'discover'].includes(UI.route)) softRender(); })
       .catch((e) => { HCACHE[k] = { err: e.message, at: Date.now() }; });
     return null;
   }
@@ -1384,7 +1385,7 @@ function vItem(key) {
   const id = key[0] === 'i' ? +key.slice(1) : c ? c.outs[0].id : +key.slice(1);
   if (!c && key[0] === 'f') c = null;
   const p0 = Engine.price(id), nm = c ? finalName(c) : Engine.name(id), fav = S.favs.includes(c ? c.key : 'i' + id);
-  if (!UI.hist[id] && !UI.histErr[id]) Engine.history(id).then((d) => { UI.hist[id] = d; if (UI.route === 'item') render(); }).catch((e) => { UI.histErr[id] = e.message; if (UI.route === 'item') render(); });
+  if (!UI.hist[id] && !UI.histErr[id]) Engine.history(id).then((d) => { UI.hist[id] = d; if (UI.route === 'item') softRender(150); }).catch((e) => { UI.histErr[id] = e.message; if (UI.route === 'item') render(); });
   let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">' + (p0 ? 'Prices ' + ago(p0.fresh) : '') + '</span>' +
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
   h += '<div class="cols"><div><h1>' + esc(nm) + '</h1><div class="m mut" style="margin-top:3px">' + (c ? esc(howTo(c)) + ' · ' : '') + 'buy limit ' + (Engine.limit(c ? c.ins[0].id : id) || '?') + ' every 4 hours</div></div>';
@@ -1469,7 +1470,7 @@ async function loadHist(id, step) {
 }
 function histCard(id) {
   const i = UI.hr == null ? 3 : UI.hr, [label, step, span] = HRANGE[i], k = id + '|' + step, c = HCACHE[k];
-  if (!c) { HCACHE[k] = { loading: true }; loadHist(id, step).then((d) => { HCACHE[k] = { d, at: Date.now() }; if (UI.route === 'item') render(); }).catch((e) => { HCACHE[k] = { err: e.message, at: Date.now() }; if (UI.route === 'item') render(); }); }
+  if (!c) { HCACHE[k] = { loading: true }; loadHist(id, step).then((d) => { HCACHE[k] = { d, at: Date.now() }; if (UI.route === 'item') softRender(150); }).catch((e) => { HCACHE[k] = { err: e.message, at: Date.now() }; if (UI.route === 'item') render(); }); }
   else if (c.at && Date.now() - c.at > (step === '5m' ? 3e5 : 36e5)) delete HCACHE[k];   // refresh old data next time
   let h = '<section class="card hist" aria-label="Price history"><div class="row"><h2>Price history</h2><span class="xs mut">' + (step === 'all' ? 'GE price, daily' : 'real trades') + '</span></div>' +
     '<div class="seg in hseg">' + HRANGE.map((r, j) => '<button class="' + (j === i ? 'on' : '') + '" data-act="hrange" data-i="' + j + '">' + r[0] + '</button>').join('') + '</div>';
@@ -1754,6 +1755,14 @@ function render() {
   document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.tab === navOn));
   if (['combine', 'flips', 'skilling'].includes(UI.route) && UI.q) showSug();
 }
+// v66: background loads (price graphs, history) ask for one shared redraw instead of one each, and never while you are clicking or typing
+let SOFT = 0, PRESS = 0;
+document.addEventListener('pointerdown', () => { PRESS = Date.now(); }, true);
+document.addEventListener('pointerup', () => { PRESS = 0; }, true); document.addEventListener('pointercancel', () => { PRESS = 0; }, true);
+function softRender(ms) {
+  if (SOFT) return;
+  SOFT = setTimeout(function go() { if (document.hidden) { SOFT = 0; return; } if (typing() || (PRESS && Date.now() - PRESS < 1500)) { SOFT = setTimeout(go, 300); return; } SOFT = 0; render(); }, ms || 600);
+}
 function route() {
   const h = location.hash.replace(/^#\/?/, '') || 'now';
   const [r, ...rest] = h.split('/'); const arg = rest.join('/');
@@ -2026,7 +2035,7 @@ async function refreshPrices(force) {
   } catch (e) { if (force) toast('Price feed did not answer. Trying again soon.'); }
   try { trackDrops(); } catch (e) { console.error(e); }
   UI.fresh = true;
-  if (!typing()) render();
+  if (force) { if (!typing()) render(); } else softRender(30);
 }
 async function refreshSync(force) {
   if (!S.topic) return;
@@ -2039,7 +2048,7 @@ async function refreshSync(force) {
   if (st && st.reply && st.reply.t > UI.lastReply && UI.lastReply) toast(st.reply.msg.slice(0, 160));
   if (st && st.reply) UI.lastReply = st.reply.t;
   UI.stAt = st && st.at;
-  if ((force || (st && st.at !== before)) && !typing()) render();
+  if (force) { if (!typing()) render(); } else if (st && st.at !== before) softRender(30);
 }
 setInterval(() => { if (!document.hidden) refreshPrices(false); }, 60000);
 Sync.onLive = () => refreshSync(false);   // v37: Firebase pushes each change: fills show within seconds

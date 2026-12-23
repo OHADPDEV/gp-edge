@@ -107,7 +107,7 @@ function hist5(id) {
   const k = id + '|5m', c = HCACHE[k];
   if (!c || (c.at && !c.loading && Date.now() - c.at > 3e5)) {
     HCACHE[k] = { loading: true, d: c && c.d };
-    loadHist(id, '5m').then((d) => { HCACHE[k] = { d, at: Date.now() }; if (UI.route === 'item' && !typing()) render(); })
+    loadHist(id, '5m').then((d) => { HCACHE[k] = { d, at: Date.now() }; if (UI.route === 'item') softRender(150); })
       .catch((e) => { HCACHE[k] = { err: e.message, at: Date.now() }; });
   }
   const d = (HCACHE[k] || {}).d; if (!d) return null;
@@ -1261,8 +1261,9 @@ render = function () { _render47(); if (UI.route === 'now' && UI.q && S.simple) 
 
 // --- your record leaves out margin checks (1 bought and 1 sold at once, to read the price) ---
 const CHK47 = new Set(JSON.parse(localStorage.getItem('gpe-chk') || '[]'));
+let CHKST = null;
 function chkSeen() {
-  const st = Sync.cachedAll(); let add = false;
+  const st = Sync.cachedAll(); let add = false; const k0 = st ? st.at + '|' + (st.recent || []).length : ''; if (k0 === CHKST || !Engine.st.at.map) return; CHKST = k0;
   for (const r of (st && st.recent) || []) if (r.k) { const k = (idByName(r.n) || 0) + '|' + r.t; if (!CHK47.has(k)) { CHK47.add(k); add = true; } }
   if (add) localStorage.setItem('gpe-chk', JSON.stringify([...CHK47].slice(-200)));
 }
@@ -1950,7 +1951,7 @@ vNow = function () {
 const WS58 = {};
 function wsVerdict(id, cost) {
   const c = WS58[id];
-  if (!c || (c.at && Date.now() - c.at > 18e5 && !c.loading)) { WS58[id] = { loading: true }; Engine.series(id, '1h').then((d) => { WS58[id] = { d, at: Date.now() }; if (UI.route === 'item') render(); }).catch(() => { WS58[id] = { err: 1, at: Date.now() }; }); return null; }
+  if (!c || (c.at && Date.now() - c.at > 18e5 && !c.loading)) { WS58[id] = { loading: true }; Engine.series(id, '1h').then((d) => { WS58[id] = { d, at: Date.now() }; if (UI.route === 'item') softRender(150); }).catch(() => { WS58[id] = { err: 1, at: Date.now() }; }); return null; }
   if (c.loading || c.err) return null;
   const now = Date.now() / 1000, pts = c.d.filter((x) => x.avgHighPrice && x.timestamp >= now - 7 * 86400).map((x) => ({ t: x.timestamp, h: x.avgHighPrice }));
   if (pts.length < 12) return { k: 'few', txt: 'Too few trades this week to judge waiting against selling.' };
@@ -2031,7 +2032,7 @@ async function ovnLoad() {
     }
     if (out.length) localStorage.setItem(OVN_K, JSON.stringify({ at: Date.now(), rows: out }));
   } finally { OVN_RUN = false; }
-  if (UI.route === 'now') render();
+  if (UI.route === 'now') softRender();
 }
 function overnightCard() {
   const c = ovnCache();
@@ -2111,7 +2112,7 @@ notifyFill = function (t, b, href, cls) { if (!nightOn()) return _notify61(t, b,
 // ---------- Night mode home: good buys tonight, overnight dumps, slow flips ----------
 let NH61 = 0;
 function vNightHome() {
-  try { Night.ensure(nightCfg(), () => { const t = Date.now(); if (UI.route === 'now' && !typing() && t - NH61 > 1500) { NH61 = t; render(); } }); } catch (e) { console.error(e); }
+  try { Night.ensure(nightCfg(), () => { const t = Date.now(); if (UI.route === 'now' && t - NH61 > 1500) { NH61 = t; softRender(); } }); } catch (e) { console.error(e); }
   const N = Night.st || {}, res = (N.res || []).slice(0, 8);
   let h = '<div class="top"><div class="brand"><img class="logo" src="icons/logo-coin.png" alt=""><div><h1>Night mode</h1>' + liveLine() + '</div></div><div class="tr">' + wrench() + '</div></div>';
   h += '<section class="card snight"><div class="row"><div><h2>Alerts are off until ' + hm61(S.nightUntil) + '</h2><p class="xs mut" style="margin:4px 0 0">No phone, PC or app alerts tonight. Trades are still tracked; it is all waiting in Trades in the morning.</p></div><button class="btn small" data-act="night">Turn off</button></div></section>';
@@ -2135,7 +2136,7 @@ function series7(id) {
   const c = H61[id];
   if (!c || (!c.loading && Date.now() - c.at > 6e5)) {
     H61[id] = { loading: true, d: c && c.d, at: Date.now() };
-    Engine.series(id, '1h').then((d) => { H61[id] = { d: d || [], at: Date.now() }; if (UI.route === 'item' && !typing()) render(); }).catch(() => { H61[id] = { d: [], at: Date.now() }; });
+    Engine.series(id, '1h').then((d) => { H61[id] = { d: d || [], at: Date.now() }; if (UI.route === 'item') softRender(150); }).catch(() => { H61[id] = { d: [], at: Date.now() }; });
   }
   return (H61[id] || {}).d;
 }
@@ -2385,7 +2386,7 @@ async function warm63(list) {
   WARM.busy = true;
   try { for (const i of todo) { _hist563(i); await nap63(300); } await nap63(900); } finally { WARM.busy = false; }
   if (typeof drawMini === 'function') drawMini();
-  if (['now', 'discover'].includes(UI.route) && !typing() && !document.querySelector('.hm-pop, .acct-pop')) render();
+  if (['now', 'discover'].includes(UI.route) && !document.querySelector('.hm-pop, .acct-pop')) softRender();
 }
 const _tidy63 = tidyScreen;
 tidyScreen = function () { _tidy63(); warm63().catch(() => {}); };
