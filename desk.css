@@ -68,7 +68,7 @@ body.desk .trow.thead { padding-left: 8px; padding-right: 6px; }
 /* cards flow into columns where there is room */
 @container (max-width: 899px) { body.desk .cols { columns: 1; } }
 .d2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; align-items: start; } .d2 > div { display: flex; flex-direction: column; gap: 16px; min-width: 0; container-type: inline-size; }
-body.desk .shero { container-type: normal; } @container (min-width: 700px) { body.desk .shero:has(.sper) { grid-template-columns: 260px minmax(0, 1fr); } body.desk .shero:has(.sper) > svg { grid-column: 2; grid-row: 1 / span 3; } body.desk .shero:has(.sper) > .sper { grid-column: 1 / -1; } }
+body.desk .shero { container-type: normal; } @container (min-width: 700px) { body.desk .shero:has(> svg) { grid-template-columns: 260px minmax(0, 1fr); } body.desk .shero:has(> svg) > svg { grid-column: 2; grid-row: 1 / span 3; } body.desk .shero:has(> svg) > .sper { grid-column: 1 / -1; } }
 #dkeys { position: fixed; right: 28px; top: 72px; z-index: 40; width: 330px; padding: 16px 18px; background: var(--s1); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 60px #000c; } #dkeys dl { margin: 12px 0 0; display: grid; gap: 8px; } #dkeys dl div { display: grid; grid-template-columns: 78px 1fr; align-items: center; } #dkeys dd { margin: 0; font-size: .86rem; color: var(--soft); }
 body.desk :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
 
