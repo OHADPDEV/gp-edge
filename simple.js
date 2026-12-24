@@ -2405,7 +2405,7 @@ sRow = function (o) {
     let kind, buy, sell, each, mid, sub = '', tag = '', total = o.v, cls = o.cls || '';
     if (pz) {
       const off = pz.offers.find((x) => x.s === 'b'); kind = 'pos';
-      buy = pz.held ? pz.cost / pz.held : off ? off.p : 0; sell = saSell(id); each = sell - Engine.tax(sell, id) - buy;
+      buy = pz.held ? pz.cost / pz.held : off ? off.p : 0; sell = saSell(id); each = buy ? sell - Engine.tax(sell, id) - buy : null;
       mid = full(Math.round((pz.held || (off ? off.q : 0)) * 100) / 100);
       if (!pz.held) { total = off && sell ? FS(each * off.q) : '–'; cls = off && sell ? pillCls(each) : ''; sub = 'buy offer waiting'; }
     } else {
@@ -2416,7 +2416,7 @@ sRow = function (o) {
     }
     const nm = (/<div class="sr-t">([\s\S]*?)<\/div>/.exec(h) || [])[1] || esc(o.t), lim = (h.match(/<div class="sr-lim">[\s\S]*?<\/div>/g) || []).join('');
     return '<a class="srow trow" data-tk="' + kind + '" href="' + o.href + '"><div class="sr-l"><div class="sr-t">' + tag + nm + '</div>' + lim + (sub ? '<div class="sr-s">' + sub + '</div>' : '') + '</div>' +
-      '<span class="tc">' + (buy ? P(buy) : '–') + '</span><span class="tc">' + (sell ? P(sell) : '–') + '</span><span class="tc tc-x ' + (each >= 0 ? 'g' : 'r') + '">' + FS(each) + '</span><span class="tc tc-x mut">' + mid + '</span><span class="pill ' + cls + '">' + total + '</span></a>';
+      '<span class="tc">' + (buy ? P(buy) : '–') + '</span><span class="tc">' + (sell ? P(sell) : '–') + '</span><span class="tc tc-x ' + (each == null ? 'mut' : each >= 0 ? 'g' : 'r') + '">' + (each == null ? '–' : FS(each)) + '</span><span class="tc tc-x mut">' + mid + '</span><span class="pill ' + cls + '">' + total + '</span></a>';
   } catch (e) { console.error(e); return h; }
 };
 let TCTX = '';
