@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v68';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v69';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
@@ -106,9 +106,12 @@ function autoHide(el, key, onGone) {
 function money() {
   const st = Sync.cached(); let offers = 0, held = 0, gained = 0;
   if (st) {
-    for (const o of st.open || []) if (o.s === 'b') offers += o.q * o.p;
+    for (const o of st.open || []) if (o.s === 'b') offers += Math.max(0, o.q - (o.g || 0)) * o.p;   // what is bought already counts as held
     for (const h of st.hold || []) held += h.q * h.c;
-    for (const c of st.recent || []) if (c.pr != null && c.t * 1000 > S.stackAt) gained += c.pr;
+    // v69: every sale since the stack was set, not just the short recent list. A sold bank item (no buy price, not an open question) adds all its cash.
+    const sales = (Sync.history() || []).filter((r) => r[1] === 1), ask = new Set((st.miss || []).map((m) => m[0]));
+    if (sales.length) { for (const r of sales) if (r[4] * 1000 > S.stackAt) gained += r[5] != null ? r[5] : ask.has(r[7]) ? 0 : r[2] * r[3] - (r[6] || 0); }
+    else for (const c of st.recent || []) if (c.pr != null && c.t * 1000 > S.stackAt) gained += c.pr;
   }
   const stack = S.stack ? S.stack + gained : 0;
   return { stack, offers, held, free: stack ? Math.max(0, stack - offers - held - S.keep) : null };
