@@ -26,11 +26,11 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v69';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v70';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
-  alerts: { fill: true, slow: true, limit: true, stuck: true, daily: true },
+  alerts: { fill: true, hot: true },
   quiet: { on: false, from: '00:00', to: '08:00', days: '0123456', let: true }, summaryAt: '21:00',
   favs: [], hidden: [], done: {}, pending: [], risk: 'first', price: '0-0', listView: 'cards', fsets: [], fset: ''
 };
@@ -1720,11 +1720,8 @@ function vSettings() {
     '<button class="btn ghost small" data-act="testFill" style="margin-top:8px">Show a test notification</button></section>';
   h += '<section class="card" aria-label="Alerts" style="gap:0"><h2 style="margin-bottom:4px">Alerts (sent by your PC to the ntfy app)</h2>' +
     sw('fill', S.alerts.fill, 'Bought or sold', 'With price, tax and profit or loss', 'alerts') +
-    sw('slow', S.alerts.slow, 'Offer not filling', 'After 15 min, with a price that fills now', 'alerts') +
-    sw('limit', S.alerts.limit, 'Buy limit reset', 'When you can buy an item again', 'alerts') +
-    sw('stuck', S.alerts.stuck, 'Stuck guard', 'When finishing a set would lose money', 'alerts') +
-    sw('daily', S.alerts.daily, 'Daily summary', 'Profit, tax and best item of the day', 'alerts') +
-    '<label class="set" style="font-size:.87rem;font-weight:600">Daily summary time<input class="inp" type="time" data-set="summaryAt" value="' + S.summaryAt + '" style="width:auto"></label></section>';
+    sw('hot', S.alerts.hot !== false, 'Big opportunities', 'A rare trade making 1.5m or more on one item, checked twice. At most 6 a day', 'alerts') +
+    '<p class="note" style="margin:8px 0 0">These are the only alerts your PC sends. Night mode turns both off.</p></section>';
   const q = S.quiet, nd = q.days.length;
   h += '<section class="card" aria-label="Quiet hours"><div class="row"><div><h2>Quiet hours</h2><div class="s mut">' + (q.on ? 'On · ' + q.from + ' to ' + q.to + (nd === 7 ? ', every day' : ', ' + nd + ' days a week') : 'Off · alerts any time') + '</div></div>' +
     '<button class="sw" role="switch" aria-checked="' + q.on + '" aria-label="Quiet hours" data-act="toggle" data-k="on" data-g="quiet"></button></div>';
@@ -1732,7 +1729,7 @@ function vSettings() {
     h += '<div class="grid2"><label class="lbl">From<input class="inp" type="time" data-quiet="from" value="' + q.from + '"></label><label class="lbl">To<input class="inp" type="time" data-quiet="to" value="' + q.to + '"></label></div>' +
       '<div style="display:flex;flex-direction:column;gap:6px"><span class="s mut">On these days</span><div class="days">' + ['S', 'M', 'T', 'W', 'T', 'F', 'S'].map((l, i) => '<button class="' + (q.days.includes(String(i)) ? 'on' : '') + '" data-act="day" data-i="' + i + '" aria-pressed="' + q.days.includes(String(i)) + '" aria-label="' + ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][i] + '">' + l + '</button>').join('') + '</div></div>' +
       sw('let', q.let, 'Let sales through anyway', 'Bought and sold alerts still ring', 'quiet') +
-      '<p class="note" style="margin:0">Other alerts still arrive during quiet hours, but silently.</p>';
+      '<p class="note" style="margin:0">Big opportunities are not sent during quiet hours.</p>';
   }
   h += '</section>';
   h += '<section class="card" aria-label="Tag guide" style="gap:8px"><h2>What the tags mean</h2>' + ['star', 'hot', 'cooling', 'perfect', 'moment', 'cold', 'lava', 'crash'].map((k) => '<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">' + heatTag(k) + '<span class="s soft" style="line-height:1.4">' + HEAT[k].d + '</span></div>').join('') +
@@ -1956,7 +1953,7 @@ const ACT = {
   },
   toggle: (el) => {
     const k = el.dataset.k, g = el.dataset.g;
-    if (g === 'alerts') { S.alerts[k] = !S.alerts[k]; save(); render(); if (S.topic) sendCmd('set alert ' + k + ' ' + (S.alerts[k] ? 'on' : 'off')); return; }
+    if (g === 'alerts') { S.alerts[k] = S.alerts[k] === false; save(); render(); if (S.topic) sendCmd('set alert ' + k + ' ' + (S.alerts[k] ? 'on' : 'off')); return; }
     if (g === 'quiet') { S.quiet[k] = !S.quiet[k]; save(); render(); pushQuiet(); return; }
     S[k] = !S[k]; save(); render();
   },
