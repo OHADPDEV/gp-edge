@@ -2,7 +2,7 @@
 // Every screen keeps an "Advanced" way into the full detail screens from app.js, nothing is removed.
 // Loaded after app.js; it swaps in simple versions of Home, Trades and the item page while S.simple is on.
 
-// What worked for Ohad, from his own GE history (July to 22 Dec 2026, 1,024 trades) and his FlipFinder journal,
+// What worked before, from the user's own GE history (July to 22 Dec 2026, 1,024 trades) and his FlipFinder journal,
 // matched against the wiki price graphs on 22.12.2026.
 const REC = {
   combo: 'Your combos and sets win 83% of the time. Your plain flips win 33%.',
@@ -21,7 +21,7 @@ function pos24(id, price) {
   const lo = Math.min(...all), hi = Math.max(...all);
   return { pos: (price - lo) / Math.max(1, hi - lo), lo, hi };
 }
-// how well a trade matches what has made Ohad money
+// how well a trade matches what has made money before
 function fitsRecord(c) {
   const good = [], bad = [];
   if (c.cat === 'combine') good.push('Combo: your best kind of trade'); else if (c.cat === 'flips') bad.push('Plain flip: yours win only 1 in 3');
@@ -100,7 +100,7 @@ function vDiscover() {
 }
 
 // ---------- v39: two sell prices: Predicted (where the price is heading in the next minutes) and Fast (sell now) ----------
-// Ohad: the price you can sell at right now can be low while the last trade was higher and the price is climbing.
+// the price you can sell at right now can be low while the last trade was higher and the price is climbing.
 // Predicted reads the last 3 hours in 5-minute steps: the trend of the last 90 minutes, the latest real trade and how often
 // the price has touched each level, then projects 30 minutes ahead (never above the recent top). Fast = today's live price.
 function hist5(id) {
@@ -174,7 +174,7 @@ function partsCard(c) {
 // ---------- v31: market mood for the Home banner ----------
 // Hot / OK / cold from three things: how much the big items trade this hour against their 24-hour
 // normal, how many safe picks there are against what this phone usually sees, and the hours that
-// have worked for Ohad (5pm to 11pm did best in his history).
+// have worked before (5pm to 11pm did best in his history).
 let MOOD = { at: 0 };
 function marketMood() {
   if (Date.now() - MOOD.at < 60000 && MOOD.v) return MOOD.v;
@@ -323,7 +323,7 @@ function staleNote() {
 // ---------- item page ----------
 const _vItemFull = vItem;
 function vItemSimple(key) {
-  if (UI.hr == null) UI.hr = 0;   // simple view opens on the last 24 hours: Ohad holds a day at most
+  if (UI.hr == null) UI.hr = 0;   // simple view opens on the last 24 hours: trades are held a day at most
   const c = key[0] === 'i' ? null : Engine.byKey(key), id = c ? c.outs[0].id : +key.slice(1), p = Engine.price(id), fav = S.favs.includes(c ? c.key : 'i' + id);
   let h = '<div class="top"><button class="back" data-act="back" aria-label="Back">' + ICON.back + '</button><span class="s mut">' + (p ? 'Prices ' + ago(p.fresh) : '') + '</span>' +
     '<button class="star ' + (fav ? 'on' : '') + '" data-act="fav" data-k="' + (c ? c.key : 'i' + id) + '" aria-label="Favourite" aria-pressed="' + fav + '">' + ICON.star + '</button></div>';
@@ -986,7 +986,7 @@ Object.assign(ACT, {
 });
 
 // ======================= v46: buy limit marks, overnight buys, parts bought vs used =======================
-// Ohad: never hide a trade because its 4-hour limit is used up; mark it with the time until you can buy again,
+// never hide a trade because its 4-hour limit is used up; mark it with the time until you can buy again,
 // and show "bought X of the limit" on each card.
 function limInfo(id) {
   const lim = Engine.limit(id); if (!lim) return null;
@@ -1092,7 +1092,7 @@ vTradesSimple = function () { const h = _vTradesSimple46(), i = h.indexOf('<sect
 // tax-free items (engine.js), how old each price is, is my offer still competitive, stalled offers (the watcher pushes),
 // the exact 4-hour buy-limit window, and price checks (1 item bought or sold at the instant price = the true price now).
 
-// --- Overnight, as Ohad defined it: a buy bigger than the 4-hour buy limit (it fills over several limit windows) ---
+// --- Overnight, as defined: a buy bigger than the 4-hour buy limit (it fills over several limit windows) ---
 isOvernight = function (id) {
   const st = Sync.cached(); if (!st) return false; const lim = Engine.limit(id); if (!lim) return false;
   const o = (st.open || []).find((x) => x.it === id && x.s === 'b');
@@ -1983,7 +1983,7 @@ vItem = function (key) {
 };
 
 // ======================= v59: every item in the lists, most profitable to least; cash stack ignored unless "Fit my cash" is on =======================
-if (!S.v59) { S.useGp = false; S.sorts = ['profit']; S.sort = 1; S.recRank = false; S.v59 = 1; save(); }   /* Ohad 23.12: see everything by default, plain profit order */
+if (!S.v59) { S.useGp = false; S.sorts = ['profit']; S.sort = 1; S.recRank = false; S.v59 = 1; save(); }   /* 23.12: see everything by default, plain profit order */
 const _picks59 = picks;
 picks = function (cat, a, b) {
   const r = _picks59(cat, a, b); if (!ALLV || a) return r;

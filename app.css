@@ -759,3 +759,12 @@ button.live.old { color: var(--orange); } button.live.bad { color: var(--red); f
 .oc-r { align-items: flex-start; } .oc-r > b { text-align: right; white-space: nowrap; }
 .bc-n .oc-w { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; } .oc-e { display: block; font-weight: 400; font-size: .72rem; color: var(--mut); }
 .oc-d { display: inline-flex; gap: 2px; } .oc-d i { width: 6px; height: 10px; border-radius: 2px; background: var(--line); } .oc-d i.w { background: var(--green); } .oc-d i.l { background: var(--red); }
+
+/* v71: simulation account */
+.simav { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; background: #16222E; color: var(--blue); }
+.simav svg { width: 60%; height: 60%; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.simseg button { padding: 0 6px; } .simseg button b { font-weight: 600; opacity: .85; margin-left: 4px; }
+.simhero .big { margin-top: -4px; } .simch { width: 100%; height: auto; display: block; }
+.simst { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px 8px; border-top: 1px solid var(--line2); padding-top: 10px; } .simst > div { display: grid; gap: 2px; min-width: 0; } .simst b { font-size: .92rem; }
+.simlog { display: grid; grid-template-columns: 42px 1fr; gap: 6px; align-items: baseline; padding: 6px 0; border-bottom: 1px solid var(--line2); } .simlog:last-child { border-bottom: 0; }
+.simr .sr-d { white-space: normal; line-height: 1.35; }

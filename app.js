@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v70';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v71';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
@@ -1079,7 +1079,7 @@ function hist7(id) {
   }
   if (c.err) return { err: true, hi: [], lo: [] };
   if (!c.d) return null;
-  const now = Date.now() / 1000, pts = c.d.filter((x) => now - x.timestamp <= 86400);   // last 24 hours only: Ohad holds at most a day / overnight
+  const now = Date.now() / 1000, pts = c.d.filter((x) => now - x.timestamp <= 86400);   // last 24 hours only: holds are at most a day / overnight
   return { hi: pts.filter((x) => x.avgHighPrice).map((x) => ({ p: x.avgHighPrice, t: x.timestamp })), lo: pts.filter((x) => x.avgLowPrice).map((x) => ({ p: x.avgLowPrice, t: x.timestamp })) };
 }
 const pctl = (a, q) => { const s = a.map((x) => x.p).sort((x, y) => x - y); return s.length ? s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))] : null; };
