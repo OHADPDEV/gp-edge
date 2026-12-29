@@ -709,6 +709,7 @@ body.night-mode.has-hotbar { padding-top: 0; }
 .sa-line { display: block; color: var(--tx); }
 .sa-p { font-variant-numeric: tabular-nums; }
 .sa-odd { color: var(--orange); }
+.sa-hold { color: var(--green); }
 .satop .line b.num, .satop .line .num { white-space: nowrap; }
 .sa-set { color: var(--tx); text-decoration: none; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; }
 /* v64: table view */

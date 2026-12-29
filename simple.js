@@ -48,10 +48,10 @@ const pillCls = (v) => (v >= 0 ? 'up' : 'down');
 const _vNowFull = vNow;
 /* v64: the picks for you, in order: the safe ones that fit your record first, then the rest. Home and Mini use the same list */
 function homePool(N) {
-  const safe = bestMoves().map((x) => Object.assign(x, { fit: fitsRecord(x.c) })).sort((a, b) => b.fit.score - a.fit.score || b.score - a.score);
+  const safe = bestMoves().map((x) => Object.assign(x, { fit: fitsRecord(x.c) })).sort((a, b) => holdRank(b.c) - holdRank(a.c) || b.fit.score - a.fit.score || b.score - a.score);   // v74: trades that hold come first
   if (N <= safe.length) return { safe, pool: safe };
   const seen = new Set(safe.map((x) => x.c.key));
-  return { safe, pool: safe.concat(picks('combine').concat(picks('flips')).filter((x) => !seen.has(x.c.key)).sort((a, b) => b.score - a.score).map((x) => Object.assign(x, { fit: fitsRecord(x.c), extra: true }))) };
+  return { safe, pool: safe.concat(picks('combine').concat(picks('flips')).filter((x) => !seen.has(x.c.key)).sort((a, b) => holdRank(b.c) - holdRank(a.c) || b.score - a.score).map((x) => Object.assign(x, { fit: fitsRecord(x.c), extra: true }))) };
 }
 function vNowSimple() {
   const s = stats(UI.period > 3 ? 0 : UI.period), m = money(), st = Sync.cached();
@@ -68,7 +68,7 @@ function vNowSimple() {
   const held = st ? [...new Set([...(st.open || []).map((o) => o.it), ...(st.hold || []).map((x) => x.k)])].map((id) => ({ id, pos: posFor([id]) })).filter((x) => x.id > 0 && x.pos && !comboOf(x.id) && !isHiddenPos(x.id)) : [];
   const big = held.filter((x) => !isSmallPos(x.pos)), small = held.filter((x) => isSmallPos(x.pos));
   if (held.length) h += '<section>' + sHead('Your positions', '<a class="s gold" href="#/trades">All trades</a>') + big.slice(0, 6).map((x) => {
-    const pz = x.pos; return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + ' · sell at <b class="sa-p">' + F(saSell(x.id)) + '</b>' : 'Buy offer waiting', v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
+    const pz = x.pos; return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + ' · sell at <b class="sa-p">' + F(saSell(x.id)) + '</b>' : 'Buy offer waiting' + stillTag(pz), v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
   }).join('') + smallLine(small) + '</section>';
   // picks that match what makes you money
   // v32: "More options" keeps loading picks as you scroll: the safe ones first, then everything else profitable (marked Riskier)
@@ -388,7 +388,7 @@ function vTradesSimple() {
   const smallT = ids.filter((x) => isSmallPos(x.pos) && !comboOf(x.id) && !x.pos.offers.length);   // v55: cheap leftovers fold into one line
   h += '<section>' + sHead('Positions (' + ids.length + ')') + (ids.length ? ids.filter((x) => !smallT.includes(x)).map((x) => {
     const pz = x.pos, cb = comboOf(x.id);
-    return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), badge: cb ? 'part of ' + esc(cb.c.name) : '', s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + (pz.offers.length ? ' · offer ' + pz.offers.map((o) => 'O' + o.i).join(', ') + ' open' : '') : 'Buy offer ' + pz.offers.map((o) => 'O' + o.i + ' ' + full(o.g || 0) + ' of ' + full(o.q)).join(', '), v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
+    return sRow({ href: '#/item/i' + x.id, id: x.id, t: Engine.name(x.id), badge: cb ? 'part of ' + esc(cb.c.name) : '', s: pz.held ? 'You hold ' + full(Math.round(pz.held * 100) / 100) + ' · paid ' + F(pz.cost / pz.held) + (pz.offers.length ? ' · offer ' + pz.offers.map((o) => 'O' + o.i).join(', ') + ' open' : '') : 'Buy offer ' + pz.offers.map((o) => 'O' + o.i + ' ' + full(o.g || 0) + ' of ' + full(o.q)).join(', ') + stillTag(pz), v: pz.held ? FS(pz.unreal) : 'offer', cls: pz.held ? pillCls(pz.unreal) : '' });
   }).join('') + smallLine(smallT) : '<p class="s mut">Nothing bought or waiting.</p>') + '</section>';
   h += recordCard();
   const n = UI.txn || 15;
@@ -1761,10 +1761,11 @@ hotClose = function (open) {
   if (el) el.remove(); HOT_CUR = null; if (open && h) location.hash = '#/item/' + h.key;
 };
 showHot = function (force) {
-  const h = force || hotNow(); if (!h || document.querySelector('.hotm')) return;
+  let h = force || hotNow(); if (!h || document.querySelector('.hotm')) return;
+  if (h.src !== 'app' && h.u > 1 && h.tot) h = Object.assign({}, h, { amt: h.u, each: h.pr, pr: h.tot });   /* v74: a quick trade in several pieces */
   HOT_CUR = h;
   let c = null; try { c = Engine.byKey(h.key); } catch (e) { /* not in this version */ }
-  const nowPr = h.src !== 'app' && c && typeof c.profit === 'number' ? c.profit : null, moved = nowPr != null && nowPr < h.pr * 0.5;
+  const nowPr = h.src !== 'app' && c && typeof c.profit === 'number' ? c.profit : null, moved = nowPr != null && nowPr < (h.each || h.pr) * 0.5;
   const left = Math.max(0, Math.round((h.exp * 1000 - Date.now()) / 60000));
   const line = (k, v, cls) => v == null || v === '' ? '' : '<div class="hotm-l"><span>' + k + '</span><b class="' + (cls || '') + '">' + v + '</b></div>';
   const el = document.createElement('div'); el.className = 'hotm'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', (h.src === 'app' ? 'Big chance: ' : 'Do not miss: ') + h.n);
@@ -1772,7 +1773,7 @@ showHot = function (force) {
     '<div class="hotm-frame"><img alt="" src="' + iconOf(h.id) + '" onerror="this.onerror=null;this.src=\'icons/logo-coin.png\'"></div>' +
     '<h2>' + esc(h.n) + '</h2><div class="hotm-pr">' + FS(h.pr) + ' <span>' + (h.amt > 1 ? 'for ' + full(h.amt) : 'each') + '</span></div><div class="hotm-act">Act now!</div>' +
     '<div class="hotm-ls">' + line(h.how === 'Make' ? 'Buy the parts for' : 'Buy at', h.buy ? F(h.buy) : null) + line('Sell at', h.sell ? F(h.sell) : null) +
-    line('Even buying and selling at once', h.rush != null ? FS(h.rush) : null, h.rush >= 0 ? 'g' : 'r') + line('Normal profit', h.med != null ? FS(h.med) : null) +
+    line('Profit each', h.each ? FS(h.each) : null) + line('Even buying and selling at once', h.rush != null ? FS(h.rush) : null, h.rush >= 0 ? 'g' : 'r') + line('Normal profit', h.med != null ? FS(h.med) : null) +
     line('Checked twice', h.c1 ? hm(h.c1) + ' and ' + hm(h.c2) : null) + line('Trades last hour', h.vol != null ? String(h.vol) : null) + line('Time to finish', h.t1 || null) +
     (nowPr != null ? line('Coffer right now', FS(nowPr) + ' each', moved ? 'r' : 'g') : '') + '</div>' +
     (moved ? '<p class="hotm-warn">The price moved since your PC checked. Open it and check before you buy.</p>' : '<p class="hotm-note">' + (h.src === 'app' ? 'Profits even if you buy and sell right away. Good while prices hold.' : 'Your PC found this, checked it twice and it is still live. Good for about ' + left + ' more min.') + '</p>') +
@@ -1909,7 +1910,7 @@ function hotBar() {
   if (!el || el.dataset.at !== String(h.at)) {
     if (el) el.remove();
     el = document.createElement('div'); el.id = 'hotbar'; el.dataset.at = String(h.at); el.setAttribute('role', 'status');
-    el.innerHTML = '<a class="hb-go" href="#/item/' + h.key + '"><span class="hb-tag">DO NOT MISS</span><span class="hb-n">' + (h.how === 'Make' ? 'Make ' : 'Flip ') + esc(h.n) + '</span><b class="hb-pr">' + FS(h.pr) + '</b><span class="hb-t" aria-label="Time left"></span></a><button class="hb-x" aria-label="Hide this banner">&times;</button>';
+    el.innerHTML = '<a class="hb-go" href="#/item/' + h.key + '"><span class="hb-tag">DO NOT MISS</span><span class="hb-n">' + (h.how === 'Make' ? 'Make ' : 'Flip ') + esc(h.n) + '</span><b class="hb-pr">' + FS(h.tot || h.pr) + '</b><span class="hb-t" aria-label="Time left"></span></a><button class="hb-x" aria-label="Hide this banner">&times;</button>';
     el.querySelector('.hb-x').addEventListener('click', (e) => { e.preventDefault(); const x = hbHidden(); x[h.at] = 1; const ks = Object.keys(x); if (ks.length > 30) delete x[ks[0]]; localStorage.setItem(HOTBAR, JSON.stringify(x)); hotBar(); });
     document.body.prepend(el); document.body.classList.add('has-hotbar');
   }
@@ -2321,7 +2322,7 @@ const rkOf = (x) => (x.rk != null && x.c.odd ? x.rk : x.p.total);
 profRange = function (c) { const p = AH(c).profit; return '<b class="' + (p >= 0 ? 'g' : 'r') + '">' + FS(p) + '</b>'; };
 function saRow(c0, pre) {
   const c = AH(c0), many = c.ins.filter((x) => !x.rune).length > 1;
-  return '<span class="sa-line">' + (many ? 'Parts ' : 'Buy ') + '<b class="sa-p">' + F(c.cost) + '</b> &#8594; sell <b class="sa-p">' + F(c.sell) + '</b></span>' + pre + profRange(c) + ' each ' + speedTag(c.t1) + (c.odd ? ' · <span class="sa-odd">last sale unusually high</span>' : '');
+  return '<span class="sa-line">' + (many ? 'Parts ' : 'Buy ') + '<b class="sa-p">' + F(c.cost) + '</b> &#8594; sell <b class="sa-p">' + F(c.sell) + '</b></span>' + pre + profRange(c) + ' each ' + speedTag(c.t1) + (c.odd ? ' · <span class="sa-odd">last sale unusually high</span>' : holdTag(c, ' · '));
 }
 
 /* the top of every item and combo: everything needed to place the offers, before anything else */
@@ -2334,6 +2335,7 @@ function saTop(key) {
   const lim = limFor(combo ? c : null, id), left = c.limit ? (lim && lim.q ? Math.max(0, (lim.lim || 0) - lim.q) : null) : null;
   const s = liveSides(id) || {}, h = Engine.heat(c), mine = held ? net - paid : null;
   const big = held ? mine : c.profit, warn = [];
+  const hl = holdOf(c); if (hl.k === 'n' && c.profit > 0) warn.push(hl.pk ? 'It paid in only ' + hl.pct + '% of the last hour' + (hl.ok ? '' : ', and not at the usual price') + '. The profit can be gone before your offers fill.' : 'At the usual prices this does not pay. The profit can be gone before your offers fill.');
   if (c.odd) warn.push('The last sale was unusually high. The usual sell price is about ' + full(Math.round(c.plainSell)) + ' (' + FS(c.plain) + ' each).');
   if (Math.max(ageMin(s.ht), ageMin(s.lt)) >= 60) warn.push('Old price: last bought ' + T(ageMin(s.ht)) + ' ago, last sold ' + T(ageMin(s.lt)) + ' ago. Do a price check first.');
   if (h && h.tag === 'crash') warn.push('The price is falling fast.'); else if (h && h.tag === 'lava') warn.push('Everyone is on it right now: the margin can close fast.');
@@ -2347,6 +2349,7 @@ function saTop(key) {
   if (mt && mt.bought.length) r += '<div class="line s"><span>With what you already paid</span><b class="num ' + col(mt.total) + '">' + FS(mt.total) + '</b></div>';
   if (combo && parts.length > 1) r += '<div class="sa-parts"><div class="xs mut">Buy offer for each part</div>' + parts.map((x) => '<div class="line s"><span>' + esc(Engine.name(x.id)) + (Math.abs(x.qty - 1) > 1e-6 ? ' x' + full(Math.round(x.qty * 100) / 100) : '') + '</span><b class="num">' + full(Math.round(x.unit)) + '</b></div>').join('') + '</div>';
   r += '<div class="sa-f"><div><div class="xs mut">Buy limit</div><b>' + (c.limit ? (left != null ? full(left) + ' of ' + full(lim.lim) + ' left' : full(c.limit)) : 'None') + '</b></div><div><div class="xs mut">Full limit</div><b class="' + col(c.profit) + '">' + (c.limit ? FS(c.profit * c.limit) : '–') + '</b></div><div><div class="xs mut">Last trade</div><b>' + T(Math.max(1, Math.min(ageMin(s.ht), ageMin(s.lt)))) + ' ago</b></div></div>';
+  if (hl.pk && c.profit > 0) r += '<div class="line s"><span>Last hour</span><b class="num">paid ' + hl.pct + '% of the time, usually ' + FS(hl.med) + '</b></div>';
   if (warn.length) r += warn.map((w) => '<p class="s sa-w">' + w + '</p>').join('');
   const why = [bx && !held ? 'Buy: ' + bx.why : '', sx ? 'Sell: ' + sx.why : ''].filter(Boolean).join('. ');
   return r + (why ? '<p class="xs mut" style="margin:0">' + why + '.</p>' : '') + '</section>';
@@ -2407,12 +2410,12 @@ sRow = function (o) {
       const off = pz.offers.find((x) => x.s === 'b'); kind = 'pos';
       buy = pz.held ? pz.cost / pz.held : off ? off.p : 0; sell = saSell(id); each = buy ? sell - Engine.tax(sell, id) - buy : null;
       mid = full(Math.round((pz.held || (off ? off.q : 0)) * 100) / 100);
-      if (!pz.held) { total = off && sell ? FS(each * off.q) : '–'; cls = off && sell ? pillCls(each) : ''; sub = 'buy offer waiting'; }
+      if (!pz.held) { total = off && sell ? FS(each * off.q) : '–'; cls = off && sell ? pillCls(each) : ''; sub = 'buy offer waiting' + stillTag(pz); }
     } else {
       const c = Engine.byKey(m[1] === 'i' ? 'f' + id : m[1] + id); if (!c) return h;
       const mine = /Your combos/.test(TCTX) ? combosNow().find((x) => x.c.key === c.key) : null;
       kind = mine ? 'combo' : 'pick'; buy = c.cost; sell = c.sell; each = c.profit; mid = mine ? (mine.missing.length ? mine.missing.length + ' to buy' : 'Ready') : '~' + T(c.t1);
-      if (mine) sub = o.s; else { tag = kindTag(c); if (c.odd) sub = '<span class="sa-odd">last sale unusually high</span>'; }
+      if (mine) sub = o.s; else { tag = kindTag(c); sub = c.odd ? '<span class="sa-odd">last sale unusually high</span>' : holdTag(c, ''); }
     }
     const nm = (/<div class="sr-t">([\s\S]*?)<\/div>/.exec(h) || [])[1] || esc(o.t), lim = (h.match(/<div class="sr-lim">[\s\S]*?<\/div>/g) || []).join('');
     return '<a class="srow trow" data-tk="' + kind + '" href="' + o.href + '"><div class="sr-l"><div class="sr-t">' + tag + nm + '</div>' + lim + (sub ? '<div class="sr-s">' + sub + '</div>' : '') + '</div>' +
@@ -2489,7 +2492,7 @@ function miniHtml() {
   MINI.next = {};
   const T1 = miniTrades(), P1 = miniPicks(S.mN || 8), hd = (c) => (tb ? '<div class="mr mt mh"><span>Item</span><span>' + c[0] + '</span><span>' + c[1] + '</span><span>' + c[2] + '</span></div>' : '');
   const h = '<header class="m-top"><div class="m-st"><span><small>Today</small><b class="' + (s && s.p < 0 ? 'r' : 'g') + '">' + (s ? FS(s.p) : '–') + '</b></span><span><small>Free GP</small><b>' + (m.stack ? F(m.free) : '–') + '</b></span><span><small>Free slots</small><b class="' + (used < slots ? 'gold' : '') + '">' + Math.max(0, slots - used) + ' of ' + slots + '</b></span></div>' + viewSwitch('mview', tb ? 'table' : 'list') + '</header>' +
-    (hot ? '<a class="m-hot" data-mgo="' + hot.key + '" href="#"><b>DO NOT MISS</b> ' + (hot.how === 'Make' ? 'Make ' : 'Flip ') + esc(hot.n) + ' <b>' + FS(hot.pr) + '</b> <span id="m-hot">' + miniLeft(hot) + '</span></a>' : '') +
+    (hot ? '<a class="m-hot" data-mgo="' + hot.key + '" href="#"><b>DO NOT MISS</b> ' + (hot.how === 'Make' ? 'Make ' : 'Flip ') + esc(hot.n) + ' <b>' + FS(hot.tot || hot.pr) + '</b> <span id="m-hot">' + miniLeft(hot) + '</span></a>' : '') +
     (st && st.at && Date.now() / 1000 - st.at > 900 ? '<div class="m-warn">Your trades last updated ' + ago(Date.now() / 1000 - st.at) + '</div>' : '') +
     '<div class="m-body' + (tb ? ' m-tb' : '') + '"><section><h2>Your trades <span class="mut">' + T1.length + '</span></h2>' + (T1.length ? hd(['Buy', 'Sell', 'Profit']) + T1.map((x) => miniRow(x, tb)).join('') : '<p class="mut">' + (st ? 'Nothing bought or waiting.' : 'Waiting for your PC tracker.') + '</p>') + '</section>' +
     '<section><h2>Worth trading now</h2>' + (P1.length ? hd(['Buy', 'Sell', 'Each']) + P1.map((x) => miniRow(x, tb)).join('') : '<p class="mut">Nothing safe right now.</p>') + '</section></div>' +
@@ -2518,8 +2521,8 @@ function miniSetup(w) {
     else if (g) { e.preventDefault(); location.hash = '#/item/' + g.dataset.mgo; try { window.focus(); } catch (x) { /* it opens behind */ } }
   });
   w.addEventListener('pagehide', () => { if (MINI.w === w) { MINI.w = null; render(); } });
-  /* a minimised main window sleeps, so Mini keeps the clock: prices every minute, trades every 20 seconds */
-  w.setInterval(() => { if (document.hidden) refreshPrices(false); }, 60000);
+  /* a minimised main window sleeps, so Mini keeps the clock: prices every 30 seconds, trades every 20 seconds */
+  w.setInterval(() => { if (document.hidden) refreshPrices(false); }, 30000);
   w.setInterval(() => { if (document.hidden) refreshSync(false); }, 20000);
   w.setInterval(() => {
     const a = d.getElementById('m-age'), t = d.getElementById('m-hot'), h = hotLive(); if (a) { a.textContent = clkText(); a.previousElementSibling.className = 'dot ' + clk().cls; }
@@ -2696,3 +2699,34 @@ const _ovn67 = overnightCard;
 overnightCard = function () { let h = ''; try { h = ocCard(); } catch (e) { console.error(e); } return h + _ovn67(); };
 const _vNight67 = vNightHome;
 vNightHome = function () { UI.fold = UI.fold || {}; if (UI.fold['Overnight combines'] == null) UI.fold['Overnight combines'] = true; return _vNight67(); };
+
+// ======================= v74: does the profit hold? Your PC measures every trade over the last hour; without it, the usual price decides =======================
+/* k: 'y' paid nearly all of the last hour and pays at the usual price too, 'n' may be gone soon, '' in between. Nothing is hidden, only marked and ordered. */
+function holdOf(c) {
+  if (!c || c.cat === 'skilling') return { k: '' };
+  const p = Sync.pk, e = p && Date.now() / 1000 - p.at < 1500 ? p.st[c.key] : null, usual = c.sa ? c.plain : c.profit;
+  if (e) return { pk: true, med: e[0], pct: e[1], ok: !!e[2], k: e[1] >= 90 && e[2] ? 'y' : e[1] < 60 || !e[2] ? 'n' : '' };
+  return { k: usual <= 0 ? 'n' : '' };
+}
+const holdRank = (c) => ({ y: 2, '': 1, n: 0 }[holdOf(AH(c)).k]);
+function holdTag(c, pre) { const h = holdOf(c); if (c.profit <= 0) return ''; return h.k === 'y' ? pre + '<span class="sa-hold">held all hour</span>' : h.k === 'n' ? pre + '<span class="sa-odd">may not last</span>' : ''; }
+let HREC = { at: -1, v: [] };
+function holdRecs() { const t = Engine.st.at.latest + Engine.st.at.vol; if (HREC.at !== t) HREC = { at: t, v: Engine.allRecipes(true) }; return HREC.v; }
+/* an open buy offer: does it still pay at the price you offered? As a flip, or as a part of a set or combo. The best way counts. */
+function stillPays(o) {
+  const id = o.it, sell = saSell(id); let best = sell ? { v: sell - Engine.tax(sell, id) - o.p, as: '' } : null;
+  for (const c0 of holdRecs()) {
+    if (c0.cat === 'skilling' || c0.hidden || c0.type === 'disassembly' && c0.outs.length > 1) continue;
+    const x0 = c0.ins.find((x) => x.id === id); if (!x0) continue;
+    const c = AH(c0), x = c.ins.find((y) => y.id === id), v = (c.profit + (x.unit - o.p) * x.qty) / x.qty;
+    if (!best || v > best.v) best = { v, as: shortName(c0) };
+  }
+  return best;
+}
+function stillText(o) {
+  let s = null; try { s = stillPays(o); } catch (e) { return ''; } if (!s) return '';
+  return s.v > 0 ? '<span class="sa-hold">still pays ' + FS(s.v) + ' each' + (s.as ? ' in ' + esc(s.as) : '') + '</span>' : '<span class="r">no longer pays: ' + FS(s.v) + ' each</span>';
+}
+function stillLine(o) { const t = stillText(o); return t ? '<br>' + t : ''; }
+function stillTag(pz) { const o = pz && pz.offers.find((x) => x.s === 'b'), t = o ? stillText(o) : ''; return t ? ' · ' + t : ''; }
+Sync.onPk = () => softRender(30);

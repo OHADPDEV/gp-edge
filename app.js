@@ -26,7 +26,7 @@ const ICON = {
 };
 
 // ---------- settings (kept on this phone) ----------
-const APP_V = 'gpe-v73';   // keep the same as CACHE in sw.js
+const APP_V = 'gpe-v74';   // keep the same as CACHE in sw.js
 const DEF = {
   minProfit: 1e5, maxLoss: 5e6, budget: 2e8, time: 120, minVol: 10, members: true, onlySafe: false, skipTax: false,
   stack: 0, stackAt: 0, keep: 0, view: 'num', numFmt: 'short', size: 'm', theme: 'dark', topic: '', sort: 1, showN: 25, filt: false, useGp: false,
@@ -1336,7 +1336,7 @@ function vList(cat) {
   h += rowsView ? '<div class="lrows">' + (shown.length ? '<div class="lrow lhead xs mut"><span>Item</span><span class="lr-c">Buy at</span><span class="lr-c">Sell at</span><span class="lr-c">Time</span><span style="text-align:right">Profit</span></div>' : '') + body + '</div>' : '<div class="list">' + body + '</div>';
   if (rows.length > N) h += '<div class="row" style="justify-content:center;gap:8px;flex-wrap:wrap"><span class="s mut">Showing ' + shown.length + ' of ' + rows.length + '</span><div class="chips"><button class="chip on" data-act="showN" data-v="' + (N + 25) + '">Show ' + Math.min(25, rows.length - N) + ' more</button><button class="chip" data-act="showN" data-v="100000">Show all ' + rows.length + '</button></div></div>';
   else if (N > 25 && rows.length > 25) h += '<div class="row" style="justify-content:center"><button class="chip" data-act="showN" data-v="25">Show fewer</button></div>';
-  h += '<p class="note" style="margin:0;text-align:center">Order updates with every price refresh (every minute). Tap any item for its live prices, graph and steps.</p>';
+  h += '<p class="note" style="margin:0;text-align:center">Order updates with every price refresh (every 30 seconds). Tap any item for its live prices, graph and steps.</p>';
   return h;
 }
 // One line per item: see many at once (List view). Tap opens the item.
@@ -1595,7 +1595,7 @@ function offerBlock(o) {
   const buy = o.s === 'b';
   return '<div class="poff"><div class="row s"><span><span class="pt ' + o.s + '">' + (buy ? 'BUYING' : 'SELLING') + '</span> <b class="tid">O' + o.i + '</b> <span class="num">' + full(o.q) + ' x ' + full(o.p) + '</span></span><span class="tag" style="flex:none">' + (o.src === 'dink' ? 'RuneLite: exact' : 'Price watch') + '</span></div>' +
     '<div class="prog"><span style="width:' + Math.min(100, (o.g || 0) / o.q * 100).toFixed(1) + '%"></span></div>' +
-    '<div class="xs soft">' + (o.g > 0 ? full(o.g) + ' of ' + full(o.q) + (buy ? ' bought' : ' sold') + ' · ' : '') + esc(offerStatus(o)) + '</div>' +
+    '<div class="xs soft">' + (o.g > 0 ? full(o.g) + ' of ' + full(o.q) + (buy ? ' bought' : ' sold') + ' · ' : '') + esc(offerStatus(o)) + (buy && typeof stillPays === 'function' ? stillLine(o) : '') + '</div>' +
     (UI.partOf === o.i ? partForm(o) : '') + (UI.editOffer === o.i ? offerForm(o) : '') +
     '<div class="btns">' + (buy ? '<button class="btn small" data-act="partOpen" data-i="' + o.i + '">Bought some</button>' : '') + '<button class="btn ghost small" data-act="done" data-i="' + o.i + '">' + (buy ? 'All bought' : 'It filled') + '</button><button class="btn ghost small" data-act="editOffer" data-i="' + o.i + '">Edit</button><button class="btn danger small" data-act="cancel" data-i="' + o.i + '">Cancel</button></div></div>';
 }
@@ -1720,7 +1720,7 @@ function vSettings() {
     '<button class="btn ghost small" data-act="testFill" style="margin-top:8px">Show a test notification</button></section>';
   h += '<section class="card" aria-label="Alerts" style="gap:0"><h2 style="margin-bottom:4px">Alerts (sent by your PC to the ntfy app)</h2>' +
     sw('fill', S.alerts.fill, 'Bought or sold', 'With price, tax and profit or loss', 'alerts') +
-    sw('hot', S.alerts.hot !== false, 'Big opportunities', 'A rare trade making 1.5m or more on one item, checked twice. At most 6 a day', 'alerts') +
+    sw('hot', S.alerts.hot !== false, 'Big opportunities', 'A trade that can make about 1.5m or more in total within an hour, and paid all through the last hour. Checked again just before it is sent. Usually a few a day', 'alerts') +
     '<p class="note" style="margin:8px 0 0">These are the only alerts your PC sends. Night mode turns both off.</p></section>';
   const q = S.quiet, nd = q.days.length;
   h += '<section class="card" aria-label="Quiet hours"><div class="row"><div><h2>Quiet hours</h2><div class="s mut">' + (q.on ? 'On · ' + q.from + ' to ' + q.to + (nd === 7 ? ', every day' : ', ' + nd + ' days a week') : 'Off · alerts any time') + '</div></div>' +
@@ -1742,7 +1742,7 @@ function vSettings() {
   h += '<section class="card" aria-label="My data"><h2>My data</h2>' +
     '<div class="set"><div><div class="t">Export my sales</div><div class="d">Spreadsheet file (CSV) of recent sales and daily totals</div></div><button class="btn ghost small" data-act="export">Export</button></div>' +
     '<div class="set"><div><div class="t">Hidden items (' + S.hidden.length + ')</div><div class="d">' + (S.hidden.length ? S.hidden.map((k) => esc((Engine.byKey(k) || { name: Engine.name(+k.slice(1)) }).name)).join(', ') : 'Items you hid never show in picks') + '</div></div>' + (S.hidden.length ? '<button class="btn ghost small" data-act="unhide">Show all</button>' : '') + '</div>' +
-    '<p class="note" style="margin:0"><b>App version ' + APP_V.replace('gpe-', '') + '</b>. Prices: OSRS Wiki live feed (checked every minute while open). Realistic prices use the last hour of trades. Prices older than 20 min are left out of picks. Fan-made, not made or endorsed by Jagex.</p></section></div>';
+    '<p class="note" style="margin:0"><b>App version ' + APP_V.replace('gpe-', '') + '</b>. Prices: OSRS Wiki live feed (checked every 30 seconds while open). Realistic prices use the last hour of trades. Prices older than 20 min are left out of picks. Fan-made, not made or endorsed by Jagex.</p></section></div>';
   return h;
 }
 
@@ -2050,7 +2050,7 @@ async function refreshSync(force) {
   UI.stAt = st && st.at;
   if (force) { if (!typing()) render(); } else if (st && st.at !== before) softRender(30);
 }
-setInterval(() => { if (!document.hidden) refreshPrices(false); }, 60000);
+setInterval(() => { if (!document.hidden) refreshPrices(false); }, 30000);   // v74: twice a minute
 Sync.onLive = () => refreshSync(false);   // v37: Firebase pushes each change: fills show within seconds
 setInterval(() => { if (!document.hidden) refreshSync(false); }, 20000);   // backup check every 20s (skipped while the live stream is up)
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { refreshPrices(false); refreshSync(false); } });
