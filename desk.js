@@ -97,7 +97,7 @@ function deskHome(v) {
   [...v.children].forEach((n) => {
     if (n.matches('.top, .liverow, .search, #sug, .acctbar') || (n.matches('.stip') && / idle: | offers? in/.test(n.textContent))) return void n.remove();   // all of it lives in the frame now
     if (n.matches('.vsw')) return void a.prepend(n);
-    if (n.matches('.shero') || /^Your (combos|positions)/.test(ttl(n))) return void b.append(n);
+    if (n.matches('.shero') || /^(Your (combos|positions)|Before you combine|A better use)/.test(ttl(n))) return void b.append(n);
     if (/^Picks for you/.test(ttl(n)) || n.matches('.sslow')) return void a.append(n);
     c.append(n);
   });

@@ -2713,13 +2713,15 @@ function holdTag(c, pre) { const h = holdOf(c); if (c.profit <= 0) return ''; re
 let HREC = { at: -1, v: [] };
 function holdRecs() { const t = Engine.st.at.latest + Engine.st.at.vol; if (HREC.at !== t) HREC = { at: t, v: Engine.allRecipes(true) }; return HREC.v; }
 /* an open buy offer: does it still pay at the price you offered? As a flip, or as a part of a set or combo. The best way counts. */
+/* the other parts are already on order above their Stay ahead price: that comes off the same profit */
+function overPaid(c, id) { const op = (Sync.cached() || {}).open || []; return c.ins.reduce((a, x) => { if (x.rune || x.id === id) return a; const f = op.find((y) => y.it === x.id && y.s === 'b'); return a + (f ? Math.max(0, f.p - x.unit) * x.qty : 0); }, 0); }
 function stillPays(o) {
-  const id = o.it, sell = saSell(id); let best = sell ? { v: sell - Engine.tax(sell, id) - o.p, as: '' } : null;
+  const id = o.it, sell = saSell(id); let best = sell ? { v: sell - Engine.tax(sell, id) - o.p, as: '', c: Engine.byKey('f' + id) } : null;
   for (const c0 of holdRecs()) {
     if (c0.cat === 'skilling' || c0.hidden || c0.type === 'disassembly' && c0.outs.length > 1) continue;
     const x0 = c0.ins.find((x) => x.id === id); if (!x0) continue;
-    const c = AH(c0), x = c.ins.find((y) => y.id === id), v = (c.profit + (x.unit - o.p) * x.qty) / x.qty;
-    if (!best || v > best.v) best = { v, as: shortName(c0) };
+    const c = AH(c0), x = c.ins.find((y) => y.id === id), v = (c.profit - overPaid(c, id) + (x.unit - o.p) * x.qty) / x.qty;
+    if (!best || v > best.v) best = { v, as: shortName(c0), c };
   }
   return best;
 }

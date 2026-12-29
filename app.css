@@ -767,3 +767,7 @@ button.live.old { color: var(--orange); } button.live.bad { color: var(--red); f
 .askline{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:44px;padding:8px 14px;border:1.5px solid var(--gold);border-radius:14px;background:#E2B04A0d;font-size:.94rem}
 .askline span{min-width:0;overflow-wrap:anywhere}.askline b{color:var(--gold);flex:none}
 .askline:focus-visible{outline:2px solid var(--gold2);outline-offset:2px}
+/* v76: before you combine, better use of a slot */
+.scomb,.sswap{border-color:var(--gold);gap:8px}.scomb a,.sswap a{color:inherit;text-decoration:none}
+.sswap a.line{min-height:44px;align-items:center;gap:12px}.sswap a.line span{min-width:0;overflow-wrap:anywhere}.sswap a.line b.num{flex:none}
+.adv{display:block;font-weight:600}.sr-s:has(.adv){-webkit-line-clamp:unset;display:block;overflow:visible;white-space:normal}
