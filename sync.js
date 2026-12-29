@@ -11,7 +11,7 @@ const Sync = (() => {
   // The watcher writes /c/<channel>/state and /c/<channel>/hist (one JSON string each). Only your PC can write;
   // reading needs your private channel name, which stays on this phone. A live stream pushes every change here.
   const FB = 'https://coffer-osrs-default-rtdb.europe-west1.firebasedatabase.app';
-  let es = null, esTopic = '', esAlive = 0, histAt = 0, histFetched = 0, sup = null, hot = null, hotFetched = 0, hotlog = null, hotlogFetched = 0, simAt = 0, simFetched = 0, pk = null, pkFetched = 0;
+  let es = null, esTopic = '', esAlive = 0, histAt = 0, histFetched = 0, sup = null, hot = null, hotFetched = 0, hotlog = null, hotlogFetched = 0, pk = null, pkFetched = 0;
   const node = (topic, n) => FB + '/c/' + encodeURIComponent(topic) + (n ? '/' + n : '') + '.json';
   function takeState(str) {
     try { const s = typeof str === 'string' ? JSON.parse(str) : null; if (s && s.v === 1 && (!state || !state.at || s.at >= state.at)) { state = s; lastFetch = Date.now(); localStorage.setItem('gpe-state', JSON.stringify(s)); return true; } } catch (e) { /* ignore a bad message */ }
@@ -23,7 +23,6 @@ const Sync = (() => {
   }
   function takeHot(str) { try { const h = typeof str === 'string' ? JSON.parse(str) : null; if (h && h.at && (!hot || h.at >= hot.at)) { hot = h; if (api.onHot) api.onHot(); } } catch (e) { /* ignore */ } }   // v52: DO NOT MISS from your PC
   function takeHotlog(str) { try { const x = typeof str === 'string' ? JSON.parse(str) : str; if (Array.isArray(x)) { hotlog = x; if (api.onHotlog) api.onHotlog(); } } catch (e) { /* ignore */ } }   // v57: every big chance your PC saw, last 14 days
-  function takeSim(str) { try { const x = typeof str === 'string' ? JSON.parse(str) : null; if (x && x.v === 1 && x.fast && x.month && x.at > simAt) { simAt = x.at; if (api.onSim) api.onSim(x); } } catch (e) { /* ignore */ } }   // v71: the simulation account, pretend GP
   function takePk(str) { try { const x = typeof str === 'string' ? JSON.parse(str) : null; if (x && x.v === 1 && x.st && (!pk || x.at >= pk.at)) { pk = x; if (api.onPk) api.onPk(); } } catch (e) { /* ignore */ } }   // v74: which trades paid all through the last hour (from your PC)
   function takeSup(str) { try { sup = typeof str === 'string' ? JSON.parse(str) : null; } catch (e) { /* ignore */ } }
   // v42: support box. The message goes to a write-only mailbox; only your PC can read it.
@@ -40,10 +39,9 @@ const Sync = (() => {
       esAlive = Date.now(); let d; try { d = JSON.parse(e.data); } catch (x) { return; }
       let changed = false;
       if (!d || d.path == null) return;
-      if (d.path === '/') { if (d.data) { if (d.data.state) changed = takeState(d.data.state) || changed; if (d.data.hist) changed = takeHist(d.data.hist) || changed; if (d.data.sup) takeSup(d.data.sup); if (d.data.hot) takeHot(d.data.hot); if (d.data.hotlog) takeHotlog(d.data.hotlog); if (d.data.sim) takeSim(d.data.sim); if (d.data.pk) takePk(d.data.pk); } }
+      if (d.path === '/') { if (d.data) { if (d.data.state) changed = takeState(d.data.state) || changed; if (d.data.hist) changed = takeHist(d.data.hist) || changed; if (d.data.sup) takeSup(d.data.sup); if (d.data.hot) takeHot(d.data.hot); if (d.data.hotlog) takeHotlog(d.data.hotlog); if (d.data.pk) takePk(d.data.pk); } }
       else if (d.path === '/hot') takeHot(d.data);
       else if (d.path === '/hotlog') takeHotlog(d.data);
-      else if (d.path === '/sim') takeSim(d.data);
       else if (d.path === '/pk') takePk(d.data);
       else if (d.path === '/sup') { takeSup(d.data); if (api.onSup) api.onSup(); }
       else if (d.path === '/state') changed = takeState(d.data);
@@ -61,7 +59,6 @@ const Sync = (() => {
     takeState(v); lastFetch = Date.now();
     if (Date.now() - hotFetched > 60000) { hotFetched = Date.now(); try { const h = await fetch(node(topic, 'hot'), { cache: 'no-store' }); if (h.ok) takeHot(await h.json()); } catch (e) { /* ignore */ } }
     if (Date.now() - hotlogFetched > 300000) { hotlogFetched = Date.now(); try { const h = await fetch(node(topic, 'hotlog'), { cache: 'no-store' }); if (h.ok) takeHotlog(await h.json()); } catch (e) { /* ignore */ } }
-    if (Date.now() - simFetched > 240000) { simFetched = Date.now(); try { const h = await fetch(node(topic, 'sim'), { cache: 'no-store' }); if (h.ok) takeSim(await h.json()); } catch (e) { /* ignore */ } }
     if (Date.now() - pkFetched > 240000) { pkFetched = Date.now(); try { const h = await fetch(node(topic, 'pk'), { cache: 'no-store' }); if (h.ok) takePk(await h.json()); } catch (e) { /* ignore */ } }
     if (Date.now() - histFetched > 300000) { histFetched = Date.now(); const h = await fetch(node(topic, 'hist'), { cache: 'no-store' }); if (h.ok) takeHist(await h.json()); }
   }
@@ -119,6 +116,6 @@ const Sync = (() => {
   // ntfy.sh does not accept messages sent from other websites (an anti-abuse rule), so commands
   // go through your own GP chat page: the app copies them and opens it, you paste and send.
   const chatUrl = (topic) => SERVER + '/' + encodeURIComponent(topic);
-  const api = { refresh, cached, chatUrl, history, sendSupport, onLive: null, onSup: null, get sup() { return sup; }, get hot() { return hot; }, onHot: null, get hotlog() { return hotlog; }, onHotlog: null, onSim: null, get pk() { return pk; }, onPk: null, get live() { return Date.now() - esAlive < 75000; }, get state() { return state; }, get lastFetch() { return lastFetch; }, get error() { return lastErr; } };
+  const api = { refresh, cached, chatUrl, history, sendSupport, onLive: null, onSup: null, get sup() { return sup; }, get hot() { return hot; }, onHot: null, get hotlog() { return hotlog; }, onHotlog: null, get pk() { return pk; }, onPk: null, get live() { return Date.now() - esAlive < 75000; }, get state() { return state; }, get lastFetch() { return lastFetch; }, get error() { return lastErr; } };
   return api;
 })();

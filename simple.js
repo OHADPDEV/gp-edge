@@ -2730,3 +2730,6 @@ function stillText(o) {
 function stillLine(o) { const t = stillText(o); return t ? '<br>' + t : ''; }
 function stillTag(pz) { const o = pz && pz.offers.find((x) => x.s === 'b'), t = o ? stillText(o) : ''; return t ? ' · ' + t : ''; }
 Sync.onPk = () => softRender(30);
+// v75: the simulation account is gone. Forget its saved copy, and send an old link to Home
+try { localStorage.removeItem('gpe-sim'); localStorage.removeItem('gpe-simtab'); } catch (e) { /* private mode */ }
+if (/^#\/sim\b/.test(location.hash)) location.replace('#/now');

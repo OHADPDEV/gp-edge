@@ -4,7 +4,7 @@
 'use strict';
 const DK = { on: false, from: 'now', arg: '', key: '', sort: {}, sug: [], si: 0 };
 const deskOn = () => innerWidth >= 1100 && isDesk();
-const DK_ITEM = ['item', 'stuck', 'rescue'], DK_LIST = ['now', 'discover', 'trades', 'favs', 'night', 'best', 'combine', 'flips', 'skilling', 'profile', 'sim'];
+const DK_ITEM = ['item', 'stuck', 'rescue'], DK_LIST = ['now', 'discover', 'trades', 'favs', 'night', 'best', 'combine', 'flips', 'skilling', 'profile'];
 const dkEl = (tag, id, html) => { const e = document.createElement(tag); e.id = id; if (html) e.innerHTML = html; return e; };
 
 // ---------- the frame ----------
@@ -32,8 +32,8 @@ function deskRail() {
     h += '<div class="rl-a"><p class="xs mut">Accounts, slots in use</p>' + l.map((a) => {
       const k = acOpen(a).length, td = acToday(a);
       return '<button data-act="acctSet" data-n="' + esc(a) + '" class="' + (a === cur ? 'on' : '') + '" aria-pressed="' + (a === cur) + '" title="' + esc(a) + ': ' + k + ' of ' + n + ' slots in use">' + avSvg(a, 28) + '<span class="rl-t"><b>' + esc(a) + '</b><span class="rl-s">' + Array.from({ length: n }, (_, i) => '<i class="' + (i < k ? 'u' : '') + '"></i>').join('') + '</span></span>' + (td ? '<small class="' + (td < 0 ? 'r' : 'g') + '">' + FS(td) + '</small>' : '') + '</button>';
-    }).join('') + (l.length > 1 ? '<button data-act="acctSet" data-n="all" class="' + (cur === 'all' ? 'on' : '') + '" title="All accounts added up"><span class="av av-all" style="width:28px;height:28px">' + l.length + '</span><span class="rl-t"><b>All together</b></span></button>' : '') + (typeof simBtn === 'function' ? simBtn('', 28) : '') + '</div>';
-  } else if (typeof simBtn === 'function' && SIM.d) h += '<div class="rl-a">' + simBtn('', 28) + '</div>';
+    }).join('') + (l.length > 1 ? '<button data-act="acctSet" data-n="all" class="' + (cur === 'all' ? 'on' : '') + '" title="All accounts added up"><span class="av av-all" style="width:28px;height:28px">' + l.length + '</span><span class="rl-t"><b>All together</b></span></button>' : '') + '</div>';
+  }
   document.getElementById('rail-x').innerHTML = h;
   document.querySelectorAll('#nav a').forEach((a) => { a.classList.toggle('on', a.dataset.tab === DK.nav); a.title = a.textContent.trim(); });
 }
@@ -115,7 +115,7 @@ function deskTwo(v, width) {
 function deskPage(width) {
   const v = document.getElementById('view');
   if (DK_LIST.includes(UI.route)) { try { deskTables(v); if (UI.route === 'now' && S.simple && !UI.advHome && !nightOn()) deskHome(v); } catch (e) { console.error(e); } }
-  try { if (['trades', 'profile', 'settings', 'sim'].includes(UI.route) && !(UI.route === 'trades' && (!S.simple || UI.advTrades))) deskTwo(v, width || v.clientWidth); } catch (e) { console.error(e); }
+  try { if (['trades', 'profile', 'settings'].includes(UI.route) && !(UI.route === 'trades' && (!S.simple || UI.advTrades))) deskTwo(v, width || v.clientWidth); } catch (e) { console.error(e); }
   v.dataset.r = UI.route;
 }
 function deskMark(scroll) {
